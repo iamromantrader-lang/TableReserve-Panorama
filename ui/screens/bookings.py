@@ -1,0 +1,218 @@
+"""Экран бронирований с фильтрами и полным CRUD."""
+
+import logging
+from datetime import datetime, timedelta
+from tkinter import messagebox, ttk
+
+from models.booking import Booking, utc_interval
+from ui import components
+from ui.dialogs import FormDialog
+from ui.formatting import LOCAL_ZONE, display_date, display_stamp, local_date, local_time, parse_local
+from ui.screens.base import Screen
+
+
+LOGGER = logging.getLogger(__name__)
+
+
+class BookingsScreen(Screen):
+    """Показывает брони с именами гостей и номерами столов."""
+
+    def __init__(self, parent, app, *, open_create: bool = False, prefill: dict | None = None) -> None:
+        """Построить фильтры и загрузить связанные списки."""
+        LOGGER.info("BookingsScreen.__init__")
+        super().__init__(parent, app)
+        self.users = []
+        self.tables = []
+        self.bookings: list[Booking] = []
+        self.user_labels: dict[str, int] = {}
+        self.table_labels: dict[str, int] = {}
+        self.open_on_load = open_create or prefill is not None
+        self.prefill = prefill
+        components.header(self, "Брони", "Время указано по Москве · интервалы [начало, конец)").pack(fill="x")
+        controls = components.toolbar(self)
+        ttk.Button(controls, text="Обновить", command=self.refresh).pack(side="left", padx=(0, 8))
+        ttk.Label(controls, text="Дата:").pack(side="left", padx=(8, 4))
+        self.date_filter = ttk.Entry(controls, width=13)
+        self.date_filter.pack(side="left", padx=(0, 8))
+        self.date_filter.bind("<KeyRelease>", lambda _event: self._render())
+        self.date_filter.insert(0, "")
+        ttk.Label(controls, text="Столик:").pack(side="left", padx=(4, 4))
+        self.table_filter = ttk.Combobox(controls, width=22, state="readonly")
+        self.table_filter.pack(side="left")
+        self.table_filter.bind("<<ComboboxSelected>>", lambda _event: self._render())
+        ttk.Button(controls, text="Новая бронь", style="Accent.TButton", command=self._create).pack(side="right")
+        ttk.Button(controls, text="Удалить", style="Danger.TButton", command=self._delete).pack(side="right", padx=8)
+        ttk.Button(controls, text="Изменить", command=self._edit).pack(side="right")
+        self.view = components.table_view(self, ("user", "table", "start", "end"),
+                                          ("Пользователь", "Столик", "Начало · Москва", "Конец · Москва"))
+        self.view.bind("<Double-1>", lambda _event: self._edit())
+        self.status = components.status_label(self)
+        self.refresh()
+
+    def refresh(self, *, message: str | None = None, ok: bool = True) -> None:
+        """Загрузить пользователей, столы и брони из Backend."""
+        LOGGER.info("BookingsScreen.refresh")
+        backend = self.backend
+
+        def work():
+            """Получить связанные списки в фоновом потоке."""
+            LOGGER.info("BookingsScreen.refresh.work")
+            return backend.list_users(), backend.list_tables(), backend.list_bookings()
+
+        self.note("Загрузка…", ok=False)
+        self.run(work, lambda data: (self._loaded(data), self.note(message, ok=ok) if message is not None and self._filter_valid() else None))
+
+    def _filter_valid(self) -> bool:
+        """Сохранить сообщение об ошибке фильтра при обновлении данных."""
+        day = self.date_filter.get().strip()
+        try:
+            if day:
+                datetime.strptime(day, "%Y-%m-%d")
+            return True
+        except ValueError:
+            return False
+
+    def _loaded(self, data: tuple) -> None:
+        """Показать данные и открыть запрошенную форму после загрузки."""
+        LOGGER.info("BookingsScreen._loaded")
+        self.users, self.tables, self.bookings = data
+        self.user_labels = {f"#{user.id} · {user.name} · {user.email}": user.id for user in self.users}
+        self.table_labels = {f"Столик №{table.number} · {table.capacity} мест": table.id for table in self.tables}
+        old_filter = self.table_filter.get()
+        labels = ("Все столики", *self.table_labels.keys())
+        self.table_filter.configure(values=labels)
+        self.table_filter.set(old_filter if old_filter in labels else "Все столики")
+        self.note("Данные обновлены")
+        self._render()
+        if self.open_on_load:
+            self.open_on_load = False
+            self._create(self.prefill)
+            self.prefill = None
+
+    def _render(self) -> None:
+        """Применить фильтры даты и стола без запроса к БД."""
+        LOGGER.info("BookingsScreen._render")
+        if not hasattr(self, "view"):
+            return
+        self.view.delete(*self.view.get_children())
+        day = self.date_filter.get().strip()
+        if day:
+            try:
+                day = datetime.strptime(day, "%Y-%m-%d").strftime("%Y-%m-%d")
+            except ValueError:
+                self.note("Дата фильтра: ГГГГ-ММ-ДД", ok=False)
+                return
+        table_id = self.table_labels.get(self.table_filter.get())
+        names = {user.id: user.name for user in self.users}
+        numbers = {table.id: table.number for table in self.tables}
+        for booking in self.bookings:
+            if day and display_date(booking.start_at) != day:
+                continue
+            if table_id is not None and booking.table_id != table_id:
+                continue
+            self.view.insert("", "end", iid=str(booking.id), values=(
+                names.get(booking.user_id, "Удалён"),
+                f"№ {numbers.get(booking.table_id, '?')}",
+                display_stamp(booking.start_at), display_stamp(booking.end_at),
+            ))
+        self.note("Фильтр применён" if day else "Данные обновлены")
+
+    def _selected(self) -> Booking | None:
+        """Вернуть выбранную бронь или None."""
+        LOGGER.info("BookingsScreen._selected")
+        selection = self.view.selection()
+        if not selection:
+            return None
+        return next((booking for booking in self.bookings if booking.id == int(selection[0])), None)
+
+    def _create(self, prefill: dict | None = None) -> None:
+        """Открыть форму новой брони с возможным заполнением интервала."""
+        LOGGER.info("BookingsScreen._create")
+        self._form(None, prefill)
+
+    def _edit(self) -> None:
+        """Открыть форму выбранной брони."""
+        LOGGER.info("BookingsScreen._edit")
+        booking = self._selected()
+        if booking is None:
+            messagebox.showinfo("Выбор", "Выберите бронь в таблице.", parent=self)
+            return
+        self._form(booking)
+
+    def _form(self, booking: Booking | None, prefill: dict | None = None) -> None:
+        """Сопоставить подписи с ID и передать даты в Backend."""
+        LOGGER.info("BookingsScreen._form")
+        changed_message = "Данные изменились, обновите список."
+        if booking is not None:
+            user_label = next((label for label, uid in self.user_labels.items() if uid == booking.user_id), None)
+            table_label = next((label for label, tid in self.table_labels.items() if tid == booking.table_id), None)
+            if user_label is None or table_label is None:
+                messagebox.showwarning("Данные изменились", changed_message, parent=self)
+                return
+        elif prefill is not None:
+            user_label = ""
+            table_label = next((label for label, tid in self.table_labels.items()
+                                if tid == prefill.get("table_id")), None)
+            if table_label is None:
+                messagebox.showwarning("Данные изменились", changed_message, parent=self)
+                return
+        else:
+            user_label = ""
+            table_label = ""
+        if not self.user_labels or not self.table_labels:
+            messagebox.showinfo("Нет данных", "Сначала добавьте пользователя и столик.", parent=self)
+            return
+        start = booking.start_at if booking else (prefill or {}).get("start_at")
+        if start is None:
+            now = datetime.now(LOCAL_ZONE)
+            start = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        end = booking.end_at if booking else (prefill or {}).get("end_at", start + timedelta(hours=1))
+        try:
+            original_fields = (local_date(start), local_time(start), local_date(end), local_time(end))
+        except ValueError:
+            messagebox.showwarning("Время вне диапазона", "Эту бронь нельзя изменить в московском времени: дата выходит за допустимый диапазон.", parent=self)
+            return
+        def submit(values: dict[str, str], dialog: FormDialog) -> None:
+            """Проверить выбор и интервал перед фоновой записью."""
+            LOGGER.info("BookingsScreen._form.submit")
+            user_id = self.user_labels.get(values["user"])
+            table_id = self.table_labels.get(values["table"])
+            if user_id is None or table_id is None:
+                messagebox.showerror("Проверьте поля", "Выберите пользователя и столик.", parent=dialog)
+                return
+            try:
+                edited_fields = tuple(values[key].strip() for key in
+                                      ("start_date", "start_time", "end_date", "end_time"))
+                parsed_start = start if booking is not None and edited_fields[:2] == original_fields[:2] else parse_local(*edited_fields[:2])
+                parsed_end = end if booking is not None and edited_fields[2:] == original_fields[2:] else parse_local(*edited_fields[2:])
+                start_at, end_at = utc_interval(parsed_start, parsed_end)
+            except (ValueError, OverflowError) as error:
+                messagebox.showerror("Проверьте время", str(error), parent=dialog)
+                return
+            backend = self.backend
+            if booking is None:
+                work = lambda: backend.create_booking(user_id, table_id, start_at, end_at)
+            else:
+                work = lambda: backend.update_booking(booking.id, user_id, table_id, start_at, end_at)
+            self.save(work, dialog, "Бронь сохранена")
+
+        FormDialog(self, "Новая бронь" if booking is None else "Изменить бронь", [
+            ("user", "Пользователь", user_label, tuple(self.user_labels)),
+            ("table", "Столик", table_label, tuple(self.table_labels)),
+            ("start_date", "Дата начала · ГГГГ-ММ-ДД", local_date(start), None),
+            ("start_time", "Время начала · ЧЧ:ММ", local_time(start), None),
+            ("end_date", "Дата конца · ГГГГ-ММ-ДД", local_date(end), None),
+            ("end_time", "Время конца · ЧЧ:ММ", local_time(end), None),
+        ], submit)
+
+    def _delete(self) -> None:
+        """Удалить бронь после подтверждения."""
+        LOGGER.info("BookingsScreen._delete")
+        booking = self._selected()
+        if booking is None:
+            messagebox.showinfo("Выбор", "Выберите бронь в таблице.", parent=self)
+            return
+        if not messagebox.askyesno("Удаление", "Удалить выбранную бронь?", parent=self):
+            return
+        backend = self.backend
+        self.run(lambda: backend.delete_booking(booking.id), lambda result: self.refresh(message="Бронь удалена" if result else "Бронь уже удалена", ok=bool(result)))
