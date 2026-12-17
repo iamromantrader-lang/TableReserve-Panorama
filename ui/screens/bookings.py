@@ -7,7 +7,7 @@ from tkinter import messagebox, ttk
 from models.booking import Booking, utc_interval
 from ui import components
 from ui.dialogs import FormDialog
-from ui.formatting import LOCAL_ZONE, display_date, display_stamp, local_date, local_time, parse_local
+from ui.formatting import DATE_HINT, LOCAL_ZONE, display_date, display_stamp, format_date, local_date, local_time, parse_date, parse_local, places
 from ui.screens.base import Screen
 
 
@@ -28,7 +28,7 @@ class BookingsScreen(Screen):
         self.table_labels: dict[str, int] = {}
         self.open_on_load = open_create or prefill is not None
         self.prefill = prefill
-        components.header(self, "Брони", "Время указано по Москве · интервалы [начало, конец)").pack(fill="x")
+        components.header(self, "Бронирования", "Управление бронированиями столиков").pack(fill="x")
         controls = components.toolbar(self)
         ttk.Button(controls, text="Обновить", command=self.refresh).pack(side="left", padx=(0, 8))
         ttk.Label(controls, text="Дата:").pack(side="left", padx=(8, 4))
@@ -40,13 +40,22 @@ class BookingsScreen(Screen):
         self.table_filter = ttk.Combobox(controls, width=22, state="readonly")
         self.table_filter.pack(side="left")
         self.table_filter.bind("<<ComboboxSelected>>", lambda _event: self._render())
-        ttk.Button(controls, text="Новая бронь", style="Accent.TButton", command=self._create).pack(side="right")
-        ttk.Button(controls, text="Удалить", style="Danger.TButton", command=self._delete).pack(side="right", padx=8)
-        ttk.Button(controls, text="Изменить", command=self._edit).pack(side="right")
+        actions = ttk.Frame(self)
+        actions.pack(fill="x", pady=(0, 12))
+        ttk.Button(actions, text="Новая бронь", style="Accent.TButton", command=self._create).pack(side="right")
+        self.delete_button = ttk.Button(actions, text="Удалить", style="Danger.TButton", command=self._delete)
+        self.delete_button.pack(side="right", padx=8)
+        self.edit_button = ttk.Button(actions, text="Изменить", command=self._edit)
+        self.edit_button.pack(side="right")
+        self.edit_button.state(["disabled"])
+        self.delete_button.state(["disabled"])
         self.view = components.table_view(self, ("user", "table", "start", "end"),
-                                          ("Пользователь", "Столик", "Начало · Москва", "Конец · Москва"))
+                                          ("Пользователь", "Столик", "Начало", "Окончание"))
         self.view.bind("<Double-1>", lambda _event: self._edit())
+        self.view.bind("<Return>", lambda _event: self._edit())
+        self.view.bind("<<TreeviewSelect>>", self._selection_changed, add="+")
         self.status = components.status_label(self)
+        components.expand_table(self.view)
         self.refresh()
 
     def refresh(self, *, message: str | None = None, ok: bool = True) -> None:
@@ -59,7 +68,7 @@ class BookingsScreen(Screen):
             LOGGER.info("BookingsScreen.refresh.work")
             return backend.list_users(), backend.list_tables(), backend.list_bookings()
 
-        self.note("Загрузка…", ok=False)
+        self.note("Загрузка…", loading=True)
         self.run(work, lambda data: (self._loaded(data), self.note(message, ok=ok) if message is not None and self._filter_valid() else None))
 
     def _filter_valid(self) -> bool:
@@ -67,7 +76,7 @@ class BookingsScreen(Screen):
         day = self.date_filter.get().strip()
         try:
             if day:
-                datetime.strptime(day, "%Y-%m-%d")
+                parse_date(day)
             return True
         except ValueError:
             return False
@@ -77,7 +86,7 @@ class BookingsScreen(Screen):
         LOGGER.info("BookingsScreen._loaded")
         self.users, self.tables, self.bookings = data
         self.user_labels = {f"#{user.id} · {user.name} · {user.email}": user.id for user in self.users}
-        self.table_labels = {f"Столик №{table.number} · {table.capacity} мест": table.id for table in self.tables}
+        self.table_labels = {f"Столик №{table.number} · {places(table.capacity)}": table.id for table in self.tables}
         old_filter = self.table_filter.get()
         labels = ("Все столики", *self.table_labels.keys())
         self.table_filter.configure(values=labels)
@@ -95,12 +104,13 @@ class BookingsScreen(Screen):
         if not hasattr(self, "view"):
             return
         self.view.delete(*self.view.get_children())
+        self._selection_changed()
         day = self.date_filter.get().strip()
         if day:
             try:
-                day = datetime.strptime(day, "%Y-%m-%d").strftime("%Y-%m-%d")
+                day = format_date(parse_date(day))
             except ValueError:
-                self.note("Дата фильтра: ГГГГ-ММ-ДД", ok=False)
+                self.note(f"Дата фильтра: {DATE_HINT}", ok=False)
                 return
         table_id = self.table_labels.get(self.table_filter.get())
         names = {user.id: user.name for user in self.users}
@@ -115,7 +125,15 @@ class BookingsScreen(Screen):
                 f"№ {numbers.get(booking.table_id, '?')}",
                 display_stamp(booking.start_at), display_stamp(booking.end_at),
             ))
+        components.stripe_rows(self.view)
         self.note("Фильтр применён" if day else "Данные обновлены")
+
+    def _selection_changed(self, _event=None) -> None:
+        """Включить действия только для выбранной существующей строки."""
+        enabled = self._selected() is not None
+        state = ["!disabled"] if enabled else ["disabled"]
+        self.edit_button.state(state)
+        self.delete_button.state(state)
 
     def _selected(self) -> Booking | None:
         """Вернуть выбранную бронь или None."""
@@ -170,7 +188,7 @@ class BookingsScreen(Screen):
         try:
             original_fields = (local_date(start), local_time(start), local_date(end), local_time(end))
         except ValueError:
-            messagebox.showwarning("Время вне диапазона", "Эту бронь нельзя изменить в московском времени: дата выходит за допустимый диапазон.", parent=self)
+            messagebox.showwarning("Время вне диапазона", "Эту бронь нельзя изменить: дата выходит за допустимый диапазон.", parent=self)
             return
         def submit(values: dict[str, str], dialog: FormDialog) -> None:
             """Проверить выбор и интервал перед фоновой записью."""
@@ -199,9 +217,9 @@ class BookingsScreen(Screen):
         FormDialog(self, "Новая бронь" if booking is None else "Изменить бронь", [
             ("user", "Пользователь", user_label, tuple(self.user_labels)),
             ("table", "Столик", table_label, tuple(self.table_labels)),
-            ("start_date", "Дата начала · ГГГГ-ММ-ДД", local_date(start), None),
+            ("start_date", f"Дата начала · {DATE_HINT}", local_date(start), None),
             ("start_time", "Время начала · ЧЧ:ММ", local_time(start), None),
-            ("end_date", "Дата конца · ГГГГ-ММ-ДД", local_date(end), None),
+            ("end_date", f"Дата окончания · {DATE_HINT}", local_date(end), None),
             ("end_time", "Время конца · ЧЧ:ММ", local_time(end), None),
         ], submit)
 

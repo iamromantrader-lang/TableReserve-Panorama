@@ -28,15 +28,24 @@ class UsersScreen(Screen):
         search_entry.pack(side="left", padx=(0, 10))
         self.search.trace_add("write", lambda *_: self._render())
         ttk.Button(controls, text="Обновить", command=self.refresh).pack(side="left")
-        ttk.Button(controls, text="Добавить", style="Accent.TButton", command=self._create).pack(side="right")
-        ttk.Button(controls, text="Удалить", style="Danger.TButton", command=self._delete).pack(side="right", padx=8)
-        ttk.Button(controls, text="Изменить", command=self._edit).pack(side="right")
+        actions = ttk.Frame(self)
+        actions.pack(fill="x", pady=(0, 12))
+        ttk.Button(actions, text="Добавить", style="Accent.TButton", command=self._create).pack(side="right")
+        self.delete_button = ttk.Button(actions, text="Удалить", style="Danger.TButton", command=self._delete)
+        self.delete_button.pack(side="right", padx=8)
+        self.edit_button = ttk.Button(actions, text="Изменить", command=self._edit)
+        self.edit_button.pack(side="right")
+        self.edit_button.state(["disabled"])
+        self.delete_button.state(["disabled"])
         self.view = components.table_view(self, ("name", "email"), ("Имя", "Email"))
         self.view.bind("<<TreeviewSelect>>", self._detail)
         self.view.bind("<Double-1>", lambda _event: self._edit())
+        self.view.bind("<Return>", lambda _event: self._edit())
+        self.view.bind("<<TreeviewSelect>>", self._selection_changed, add="+")
         self.detail = ttk.Label(self, text="Выберите пользователя для просмотра", style="Muted.TLabel")
-        self.detail.pack(anchor="w", pady=(12, 0))
         self.status = components.status_label(self)
+        self.detail.pack(side="bottom", anchor="w", pady=(12, 0))
+        components.expand_table(self.view)
         self.refresh()
         if open_create:
             self.after_idle(self._create)
@@ -44,7 +53,7 @@ class UsersScreen(Screen):
     def refresh(self, *, message: str | None = None, ok: bool = True) -> None:
         """Загрузить пользователей через Backend вне Tk потока."""
         LOGGER.info("UsersScreen.refresh")
-        self.note("Загрузка…", ok=False)
+        self.note("Загрузка…", loading=True)
         self.run(self.backend.list_users, lambda users: (self._loaded(users), self.note(message, ok=ok) if message is not None else None))
 
     def _loaded(self, users: list[User]) -> None:
@@ -61,9 +70,18 @@ class UsersScreen(Screen):
             return
         query = self.search.get().strip().casefold()
         self.view.delete(*self.view.get_children())
+        self._selection_changed()
         for user in self.users:
             if query in user.name.casefold() or query in user.email.casefold():
                 self.view.insert("", "end", iid=str(user.id), values=(user.name, user.email))
+        components.stripe_rows(self.view)
+
+    def _selection_changed(self, _event=None) -> None:
+        """Включить действия только для выбранной существующей строки."""
+        enabled = self._selected() is not None
+        state = ["!disabled"] if enabled else ["disabled"]
+        self.edit_button.state(state)
+        self.delete_button.state(state)
 
     def _selected(self) -> User | None:
         """Вернуть выделенного пользователя из локального списка."""
@@ -79,6 +97,8 @@ class UsersScreen(Screen):
         user = self._selected()
         if user:
             self.detail.configure(text=f"Пользователь: {user.name}  ·  {user.email}")
+        else:
+            self.detail.configure(text="Выберите пользователя для просмотра")
 
     def _create(self) -> None:
         """Открыть форму нового пользователя."""

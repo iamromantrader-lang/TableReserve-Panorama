@@ -19,6 +19,7 @@ from models.booking import Booking
 from postgres_driver import Database, DatabaseConfig
 from ui.dialogs import FormDialog
 from ui.formatting import LOCAL_ZONE
+from ui import components, theme
 from ui.shell import Application
 
 
@@ -59,7 +60,7 @@ def select_row(screen, row_id):
 
 
 @pytest.fixture
-def gui(db, monkeypatch):
+def gui(db, monkeypatch, request):
     """Запустить Application напрямую с защитой тестовой базы."""
     assert db.config.name == "table_reserve_test"
     assert db.config.port == 5433
@@ -71,6 +72,9 @@ def gui(db, monkeypatch):
     root = tk.Tk()
     app = None
     try:
+        if hasattr(request, "param"):
+            root.tk.call("tk", "scaling", request.param)
+            root.maxsize(2048, 1200)
         app = Application(root, db, prepare_database)
         spin(root, lambda: app.ready and app.current_screen is not None and not app.pending)
     except BaseException:
@@ -285,9 +289,9 @@ def test_booking_availability_prefill_errors_and_logs(gui, own_data, caplog):
     set_field(dialog, "user", user_label)
     set_field(dialog, "table", table_label)
     local = START.astimezone(LOCAL_ZONE)
-    set_field(dialog, "start_date", local.strftime("%Y-%m-%d"))
+    set_field(dialog, "start_date", local.strftime("%d.%m.%Y"))
     set_field(dialog, "start_time", local.strftime("%H:%M"))
-    set_field(dialog, "end_date", local.strftime("%Y-%m-%d"))
+    set_field(dialog, "end_date", local.strftime("%d.%m.%Y"))
     set_field(dialog, "end_time", (local + timedelta(hours=1)).strftime("%H:%M"))
     with caplog.at_level(logging.DEBUG):
         dialog._save()
@@ -296,6 +300,11 @@ def test_booking_availability_prefill_errors_and_logs(gui, own_data, caplog):
     own_data.record_booking(booking)
     assert (booking.start_at, booking.end_at) == (START, START + timedelta(hours=1))
     assert local.strftime("%H:%M") in screen.view.item(str(booking.id), "values")[2]
+    screen.date_filter.insert(0, local.strftime("%d.%m.%Y"))
+    screen._render()
+    assert str(booking.id) in screen.view.get_children()
+    screen.date_filter.delete(0, "end")
+    screen._render()
     assert email not in caplog.text and "GUI Booking" not in caplog.text
     if app.database.config.password and app.database.config.password in caplog.text:
         pytest.fail("Пароль БД попал в журнал интерфейса")
@@ -315,7 +324,7 @@ def test_booking_availability_prefill_errors_and_logs(gui, own_data, caplog):
 
     def interval(start, end):
         """Заполнить время Москвы на экране доступности."""
-        for key, value in (("start_date", start.strftime("%Y-%m-%d")), ("start_time", start.strftime("%H:%M")), ("end_date", end.strftime("%Y-%m-%d")), ("end_time", end.strftime("%H:%M"))):
+        for key, value in (("start_date", start.strftime("%d.%m.%Y")), ("start_time", start.strftime("%H:%M")), ("end_date", end.strftime("%d.%m.%Y")), ("end_time", end.strftime("%H:%M"))):
             field = available.fields[key]
             field.delete(0, "end")
             field.insert(0, value)
@@ -390,13 +399,45 @@ def test_booking_filter_status_recovers_and_survives_refresh(gui):
     spin(root, lambda: not app.pending)
     screen.date_filter.insert(0, "bad-date")
     screen._render()
-    assert "ГГГГ" in screen.status.cget("text")
+    assert "ДД.ММ.ГГГГ" in screen.status.cget("text")
     screen.refresh()
     spin(root, lambda: not app.pending)
-    assert "ГГГГ" in screen.status.cget("text")
+    assert "ДД.ММ.ГГГГ" in screen.status.cget("text")
     screen.date_filter.delete(0, "end")
     screen._render()
-    assert "ГГГГ" not in screen.status.cget("text")
+    assert "ДД.ММ.ГГГГ" not in screen.status.cget("text")
+
+
+def test_table_scrollbars_and_dark_selection(gui):
+    """Полосы появляются по необходимости, а строки и фокус используют тёмную тему."""
+    root, app, _messages = gui
+    app.show("tables")
+    screen = app.current_screen
+    spin(root, lambda: not app.pending)
+    view = screen.view
+    vertical = next(child for child in view.master.winfo_children()
+                    if isinstance(child, ttk.Scrollbar) and str(child.cget("orient")) == "vertical")
+    horizontal = next(child for child in view.master.winfo_children()
+                      if isinstance(child, ttk.Scrollbar) and str(child.cget("orient")) == "horizontal")
+    view.delete(*view.get_children())
+    root.update()
+    assert not vertical.grid_info()
+    assert not horizontal.grid_info()
+    for index in range(80):
+        view.insert("", "end", values=(index + 1, 4))
+    components.stripe_rows(view)
+    root.update()
+    assert vertical.grid_info()
+    assert view.item(view.get_children()[0], "tags") == ("stripe_even",)
+    assert view.item(view.get_children()[1], "tags") == ("stripe_odd",)
+    view.selection_set(view.get_children()[1])
+    style = ttk.Style(root)
+    assert style.lookup("Treeview", "background", ("selected",)) == theme.BROWN
+    assert style.lookup("TEntry", "bordercolor", ("focus",)) == theme.GOLD
+    for column in view["columns"]:
+        view.column(column, width=900, stretch=False)
+    root.update()
+    assert horizontal.grid_info()
 
 
 def test_delete_false_status_survives_reload(gui, own_data, monkeypatch):
@@ -464,3 +505,73 @@ def test_missing_prefill_and_edit_options_do_not_open_wrong_form(gui, own_data):
         root.update()
         assert dialog_for(screen) is None
         assert any(kind == "showwarning" and "обновите" in message.lower() for kind, _, message in messages)
+
+
+def test_premium_navigation_and_selection_actions(gui):
+    """Активный раздел виден, опасные действия требуют выделения."""
+    root, app, _messages = gui
+    for key in ("users", "tables", "bookings"):
+        app.show(key)
+        screen = app.current_screen
+        spin(root, lambda: not app.pending)
+        assert app.nav_buttons[key].cget("style") == "Active.Nav.TButton"
+        assert "disabled" in screen.edit_button.state()
+        assert "disabled" in screen.delete_button.state()
+        assert len({str(button.cget("style")) for button in app.nav_buttons.values()}) == 2
+
+
+def test_dashboard_columns_and_equal_metric_cards(gui):
+    """Сводка показывает реальные числа и обе границы интервала."""
+    root, app, _messages = gui
+    screen = app.current_screen
+    spin(root, lambda: not app.pending)
+    assert screen.view["columns"] == ("user", "table", "start", "end")
+    assert int(screen.values["users"].cget("text")) == len(app.backend.list_users())
+    assert int(screen.values["tables"].cget("text")) == len(app.backend.list_tables())
+    assert int(screen.values["bookings"].cget("text")) == len(app.backend.list_bookings())
+    assert screen.values["users"].master.grid_info()["column"] == 0
+    assert screen.values["tables"].master.grid_info()["column"] == 1
+    assert screen.values["bookings"].master.grid_info()["column"] == 2
+
+
+def test_enter_opens_selected_form_without_tk_callback_error(gui, own_data):
+    """Enter вызывает редактирование напрямую и не создаёт ошибку Tk callback."""
+    root, app, _messages = gui
+    errors = []
+    root.report_callback_exception = lambda *details: errors.append(details)
+    user = app.backend.create_user("GUI Keyboard", own_data.email)
+    own_data.record_user(user)
+    table = app.backend.create_table(own_data.number, 2)
+    own_data.record_table(table)
+    for name, row_id in (("users", user.id), ("tables", table.id)):
+        app.show(name)
+        screen = app.current_screen
+        spin(root, lambda: not app.pending and str(row_id) in screen.view.get_children())
+        select_row(screen, row_id)
+        screen.view.focus_force()
+        root.update()
+        assert root.focus_get() == screen.view
+        screen.view.event_generate("<Return>", when="tail")
+        root.update()
+        dialog = dialog_for(screen)
+        assert dialog is not None
+        dialog.destroy()
+    assert errors == []
+
+
+def test_dashboard_status_recovers_and_cards_match_width(gui, monkeypatch):
+    """Ошибка обновления видна в sidebar, успех восстанавливает индикатор."""
+    root, app, _messages = gui
+    screen = app.current_screen
+    spin(root, lambda: not app.pending)
+    root.update_idletasks()
+    widths = [label.master.winfo_width() for label in screen.values.values()]
+    assert max(widths) - min(widths) <= 1
+    original = app.backend.list_users
+    monkeypatch.setattr(app.backend, "list_users", lambda: (_ for _ in ()).throw(RuntimeError("Тестовая ошибка")))
+    screen.refresh()
+    spin(root, lambda: not app.pending and "недоступна" in app.db_label.cget("text"))
+    assert app.db_label.winfo_ismapped()
+    monkeypatch.setattr(app.backend, "list_users", original)
+    screen.refresh()
+    spin(root, lambda: not app.pending and "подключена" in app.db_label.cget("text"))

@@ -24,17 +24,24 @@ class TablesScreen(Screen):
         controls = components.toolbar(self)
         ttk.Button(controls, text="Обновить", command=self.refresh).pack(side="left")
         ttk.Button(controls, text="Добавить", style="Accent.TButton", command=self._create).pack(side="right")
-        ttk.Button(controls, text="Удалить", style="Danger.TButton", command=self._delete).pack(side="right", padx=8)
-        ttk.Button(controls, text="Изменить", command=self._edit).pack(side="right")
+        self.delete_button = ttk.Button(controls, text="Удалить", style="Danger.TButton", command=self._delete)
+        self.delete_button.pack(side="right", padx=8)
+        self.edit_button = ttk.Button(controls, text="Изменить", command=self._edit)
+        self.edit_button.pack(side="right")
+        self.edit_button.state(["disabled"])
+        self.delete_button.state(["disabled"])
         self.view = components.table_view(self, ("number", "capacity"), ("Номер", "Мест"))
         self.view.bind("<Double-1>", lambda _event: self._edit())
+        self.view.bind("<Return>", lambda _event: self._edit())
+        self.view.bind("<<TreeviewSelect>>", self._selection_changed, add="+")
         self.status = components.status_label(self)
+        components.expand_table(self.view)
         self.refresh()
 
     def refresh(self, *, message: str | None = None, ok: bool = True) -> None:
         """Получить актуальные столы из Backend."""
         LOGGER.info("TablesScreen.refresh")
-        self.note("Загрузка…", ok=False)
+        self.note("Загрузка…", loading=True)
         self.run(self.backend.list_tables, lambda tables: (self._loaded(tables), self.note(message, ok=ok) if message is not None else None))
 
     def _loaded(self, tables: list[Table]) -> None:
@@ -42,9 +49,18 @@ class TablesScreen(Screen):
         LOGGER.info("TablesScreen._loaded")
         self.tables = tables
         self.view.delete(*self.view.get_children())
+        self._selection_changed()
         for table in tables:
             self.view.insert("", "end", iid=str(table.id), values=(table.number, table.capacity))
+        components.stripe_rows(self.view)
         self.note("Данные обновлены")
+
+    def _selection_changed(self, _event=None) -> None:
+        """Включить действия только для выбранной существующей строки."""
+        enabled = self._selected() is not None
+        state = ["!disabled"] if enabled else ["disabled"]
+        self.edit_button.state(state)
+        self.delete_button.state(state)
 
     def _selected(self) -> Table | None:
         """Вернуть выбранный стол или None."""

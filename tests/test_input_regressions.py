@@ -8,7 +8,7 @@ from backend import Backend
 
 from models.user import User
 from models.booking import utc_interval
-from ui.formatting import local_date, local_stamp, local_time, parse_local
+from ui.formatting import display_date, format_date, local_date, local_stamp, local_time, parse_date, parse_local
 
 
 @pytest.mark.parametrize("email", ("a@", "@example.invalid", "a@@example.invalid", "a b@example.invalid", "a@example"))
@@ -43,7 +43,26 @@ def test_legacy_email_can_be_read_and_corrected(db):
 def test_extreme_date_reports_validation_error():
     """Граничная дата не должна ронять форму OverflowError."""
     with pytest.raises(ValueError):
-        parse_local("0001-01-01", "00:00")
+        parse_local("01.01.0001", "00:00")
+
+
+def test_russian_calendar_date_roundtrip_and_leap_day():
+    """Дата для форм и фильтров имеет единый формат и проверяет календарь."""
+    assert format_date(parse_date(" 29.02.2024 ")) == "29.02.2024"
+    assert parse_local("02.01.2099", "18:30").date() == datetime(2099, 1, 2).date()
+
+
+@pytest.mark.parametrize("value", ("2026-12-17", "1.01.2026", "01.1.2026", "31.02.2026", "29.02.2025", "00.01.2026", "01.13.2026"))
+def test_invalid_russian_calendar_date_is_rejected(value):
+    """Некорректная или неполная дата не попадает в формы и фильтры."""
+    with pytest.raises(ValueError, match="ДД.ММ.ГГГГ"):
+        parse_date(value)
+
+
+def test_boundary_display_date_uses_russian_format():
+    """Резервная дата UTC на границе диапазона остаётся в формате интерфейса."""
+    value = datetime(9999, 12, 31, 22, tzinfo=timezone.utc)
+    assert display_date(value) == "31.12.9999"
 
 
 def test_utc_conversion_boundary_reports_validation_error():

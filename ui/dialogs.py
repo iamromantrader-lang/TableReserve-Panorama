@@ -43,9 +43,9 @@ class FormDialog(tk.Toplevel):
         self.on_submit = on_submit
         self._busy = False
         self.inputs: dict[str, tk.Widget] = {}
-        body = ttk.Frame(self, style="Panel.TFrame", padding=(18, 14))
+        body = ttk.Frame(self, style="Panel.TFrame", padding=(24, 20))
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text=title, style="Panel.TLabel", font=(theme.FONT, 15, "bold")).pack(anchor="w", pady=(0, 10))
+        ttk.Label(body, text=title, style="Panel.TLabel", font=(theme.FONT, 15, "bold")).pack(anchor="w", pady=(0, 16))
         holder = ttk.Frame(body, style="Panel.TFrame")
         holder.pack(fill="both", expand=True)
         canvas = tk.Canvas(holder, bg=theme.PANEL, highlightthickness=0, borderwidth=0, width=380)
@@ -57,7 +57,7 @@ class FormDialog(tk.Toplevel):
         form.bind("<Configure>", lambda _event: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda event: canvas.itemconfigure(form_window, width=event.width))
         for key, label, value, choices in fields:
-            ttk.Label(form, text=label, style="PanelMuted.TLabel").pack(anchor="w", pady=(4, 2))
+            ttk.Label(form, text=label, style="Panel.TLabel").pack(anchor="w", pady=(8, 4))
             if choices is None:
                 widget = ttk.Entry(form, width=38)
                 widget.insert(0, value)
@@ -79,6 +79,7 @@ class FormDialog(tk.Toplevel):
         self.busy_note.pack(anchor="w", pady=(6, 0))
         self._place(owner, canvas, form, scrollbar)
         self.bind("<Escape>", lambda _event: self._request_close())
+        self.bind("<Control-Return>", lambda _event: self._save())
         self.protocol("WM_DELETE_WINDOW", self._request_close)
         self.grab_set()
         if self.inputs:

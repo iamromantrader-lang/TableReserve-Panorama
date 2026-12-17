@@ -44,11 +44,11 @@ class Screen(ttk.Frame):
 
         self.app.submit(work, on_success, on_error)
 
-    def note(self, text: str, *, ok: bool = True) -> None:
+    def note(self, text: str, *, ok: bool = True, loading: bool = False) -> None:
         """Показать короткое сообщение внизу экрана."""
         LOGGER.info("Screen.note")
         if self.status is not None:
-            self.status.configure(text=text, fg=theme.GREEN if ok else theme.RED)
+            self.status.configure(text=text, fg=theme.WARN if loading else theme.GREEN if ok else theme.RED)
 
     def save(self, work: Callable, dialog, message: str, *, duplicate_message: str | None = None) -> None:
         """Сохранить форму через Backend и обновить экран после ответа."""

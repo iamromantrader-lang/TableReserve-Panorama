@@ -1,7 +1,8 @@
 """Локальное время Москвы и безопасные тексты ошибок интерфейса."""
 
 import logging
-from datetime import datetime, timezone
+import re
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 import pg8000.dbapi
@@ -9,6 +10,8 @@ import pg8000.dbapi
 
 LOGGER = logging.getLogger(__name__)
 LOCAL_ZONE = ZoneInfo("Europe/Moscow")
+DATE_FORMAT = "%d.%m.%Y"
+DATE_HINT = "ДД.ММ.ГГГГ"
 DB_ERROR_MESSAGES = {
     "23505": "Такая запись уже существует. Проверьте email, номер столика или интервал брони.",
     "23503": "Запись связана с другими данными или выбранный пользователь либо столик не найден.",
@@ -19,13 +22,32 @@ DB_ERROR_MESSAGES = {
 GENERIC_DB_ERROR = "Не удалось выполнить операцию. Проверьте подключение и повторите попытку."
 
 
+def parse_date(date_text: str) -> date:
+    """Проверить и разобрать календарную дату в формате ДД.ММ.ГГГГ."""
+    LOGGER.info("formatting.parse_date")
+    text = date_text.strip()
+    try:
+        if not re.fullmatch(r"\d{2}\.\d{2}\.\d{4}", text):
+            raise ValueError
+        return datetime.strptime(text, DATE_FORMAT).date()
+    except ValueError as exc:
+        raise ValueError(f"Укажите дату {DATE_HINT}") from exc
+
+
+def format_date(value: date) -> str:
+    """Показать календарную дату в российском формате."""
+    LOGGER.info("formatting.format_date")
+    return value.strftime(DATE_FORMAT)
+
+
 def parse_local(date_text: str, time_text: str) -> datetime:
     """Разобрать локальную дату и время и вернуть aware datetime."""
     LOGGER.info("formatting.parse_local")
     try:
-        value = datetime.strptime(f"{date_text.strip()} {time_text.strip()}", "%Y-%m-%d %H:%M")
+        day = parse_date(date_text)
+        value = datetime.strptime(f"{format_date(day)} {time_text.strip()}", f"{DATE_FORMAT} %H:%M")
     except (ValueError, OverflowError) as exc:
-        raise ValueError("Укажите дату ГГГГ-ММ-ДД и время ЧЧ:ММ") from exc
+        raise ValueError(f"Укажите дату {DATE_HINT} и время ЧЧ:ММ") from exc
     first = value.replace(tzinfo=LOCAL_ZONE, fold=0)
     second = value.replace(tzinfo=LOCAL_ZONE, fold=1)
     if first.utcoffset() != second.utcoffset():
@@ -43,7 +65,7 @@ def local_date(value: datetime) -> str:
     """Показать дату в часовом поясе Москвы."""
     LOGGER.info("formatting.local_date")
     try:
-        return value.astimezone(LOCAL_ZONE).strftime("%Y-%m-%d")
+        return format_date(value.astimezone(LOCAL_ZONE))
     except OverflowError as exc:
         raise ValueError("Дата вне допустимого диапазона") from exc
 
@@ -61,7 +83,7 @@ def local_stamp(value: datetime) -> str:
     """Показать дату и время по Москве."""
     LOGGER.info("formatting.local_stamp")
     try:
-        return value.astimezone(LOCAL_ZONE).strftime("%d.%m.%Y %H:%M")
+        return value.astimezone(LOCAL_ZONE).strftime(f"{DATE_FORMAT} %H:%M")
     except OverflowError as exc:
         raise ValueError("Дата вне допустимого диапазона") from exc
 
@@ -72,7 +94,7 @@ def display_stamp(value: datetime) -> str:
     try:
         return local_stamp(value)
     except ValueError:
-        return value.astimezone(timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
+        return value.astimezone(timezone.utc).strftime(f"{DATE_FORMAT} %H:%M UTC")
 
 
 def display_date(value: datetime) -> str:
@@ -81,7 +103,7 @@ def display_date(value: datetime) -> str:
     try:
         return local_date(value)
     except ValueError:
-        return value.astimezone(timezone.utc).strftime("%Y-%m-%d")
+        return format_date(value.astimezone(timezone.utc))
 
 
 def friendly_error(error: Exception, *, duplicate_message: str | None = None) -> str:
@@ -98,3 +120,10 @@ def friendly_error(error: Exception, *, duplicate_message: str | None = None) ->
     if isinstance(error, RuntimeError):
         return str(error)
     return GENERIC_DB_ERROR
+
+
+def places(count: int) -> str:
+    """Вернуть число мест с правильным русским склонением."""
+    tail = count % 100
+    word = "место" if tail % 10 == 1 and tail != 11 else "места" if tail % 10 in (2, 3, 4) and tail not in (12, 13, 14) else "мест"
+    return f"{count} {word}"

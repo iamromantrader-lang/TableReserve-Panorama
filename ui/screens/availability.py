@@ -6,7 +6,7 @@ from tkinter import messagebox, ttk
 
 from models.booking import utc_interval
 from ui import components, theme
-from ui.formatting import LOCAL_ZONE, friendly_error, parse_local
+from ui.formatting import DATE_HINT, LOCAL_ZONE, friendly_error, local_date, parse_local, places
 from ui.screens.base import Screen
 
 
@@ -23,8 +23,8 @@ class AvailabilityScreen(Screen):
         self.table_labels: dict[str, int] = {}
         self.checked: dict | None = None
         self.generation = 0
-        components.header(self, "Доступность", "Проверьте столик перед бронированием · Москва").pack(fill="x")
-        panel = ttk.Frame(self, style="Panel.TFrame", padding=24)
+        components.header(self, "Доступность", "Проверьте столик перед бронированием").pack(fill="x")
+        panel = ttk.Frame(self, style="Card.TFrame", padding=24)
         panel.pack(fill="x", pady=(22, 0))
         ttk.Label(panel, text="Столик", style="PanelMuted.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 6))
         self.table = ttk.Combobox(panel, width=34, state="readonly")
@@ -33,9 +33,9 @@ class AvailabilityScreen(Screen):
         later = now + timedelta(hours=1)
         self.fields: dict[str, ttk.Entry] = {}
         for row, key, title, value in (
-            (2, "start_date", "Дата начала · ГГГГ-ММ-ДД", now.strftime("%Y-%m-%d")),
+            (2, "start_date", f"Дата начала · {DATE_HINT}", local_date(now)),
             (2, "start_time", "Время начала · ЧЧ:ММ", now.strftime("%H:%M")),
-            (4, "end_date", "Дата конца · ГГГГ-ММ-ДД", later.strftime("%Y-%m-%d")),
+            (4, "end_date", f"Дата окончания · {DATE_HINT}", local_date(later)),
             (4, "end_time", "Время конца · ЧЧ:ММ", later.strftime("%H:%M")),
         ):
             column = 0 if key.endswith("date") else 1
@@ -68,7 +68,7 @@ class AvailabilityScreen(Screen):
     def _loaded(self, tables: list) -> None:
         """Показать варианты выбора столов."""
         LOGGER.info("AvailabilityScreen._loaded")
-        self.table_labels = {f"Столик №{item.number} · {item.capacity} мест": item.id for item in tables}
+        self.table_labels = {f"Столик №{item.number} · {places(item.capacity)}": item.id for item in tables}
         self.table.configure(values=tuple(self.table_labels))
         if self.table_labels:
             self.table.current(0)

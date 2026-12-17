@@ -36,8 +36,8 @@ class Application:
         self.current_screen: ttk.Frame | None = None
         self.nav_buttons: dict[str, ttk.Button] = {}
         self.root.title("TableReserve — бронирование столов")
-        self.root.geometry("1200x650")
-        self.root.minsize(1000, 600)
+        self.root.geometry("1280x700")
+        self.root.minsize(1024, 600)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         theme.apply_theme(root)
         self._layout()
@@ -47,26 +47,32 @@ class Application:
     def _layout(self) -> None:
         """Разместить боковое меню и основную область."""
         LOGGER.info("Application._layout")
-        sidebar = ttk.Frame(self.root, style="Panel.TFrame", width=224)
+        sidebar = ttk.Frame(self.root, style="Panel.TFrame", width=theme.SIDEBAR_WIDTH)
         sidebar.pack(side="left", fill="y")
         sidebar.pack_propagate(False)
+        mark = tk.Canvas(sidebar, width=70, height=34, bg=theme.PANEL, highlightthickness=0)
+        mark.pack(pady=(17, 0))
+        mark.create_arc(13, 7, 57, 34, start=0, extent=180, style="arc", outline=theme.GOLD, width=2)
+        mark.create_line(8, 29, 62, 29, fill=theme.GOLD, width=2)
+        mark.create_oval(33, 2, 37, 6, outline=theme.GOLD, width=2)
         tk.Label(sidebar, text="TableReserve", bg=theme.PANEL, fg=theme.TEXT,
-                 font=(theme.FONT, 19, "bold"), anchor="w").pack(fill="x", padx=20, pady=(28, 8))
-        tk.Label(sidebar, text="Управление бронированиями", bg=theme.PANEL,
-                 fg=theme.MUTED, font=(theme.FONT, 9), anchor="w").pack(fill="x", padx=20, pady=(0, 30))
+                 font=(theme.FONT, 19, "bold")).pack(pady=(0, 2))
+        tk.Label(sidebar, text="P A N O R A M A", bg=theme.PANEL,
+                 fg=theme.GOLD, font=(theme.FONT, 9, "bold")).pack(pady=(0, 16))
+        tk.Frame(sidebar, bg=theme.BORDER, height=1).pack(fill="x", padx=16, pady=(0, 15))
         for key, title in (
-            ("dashboard", "Главная"), ("users", "Пользователи"),
-            ("tables", "Столики"), ("bookings", "Брони"),
-            ("availability", "Доступность"),
+            ("dashboard", "⌂    Главная"), ("users", "♙    Пользователи"),
+            ("tables", "▦    Столики"), ("bookings", "▣    Бронирования"),
+            ("availability", "◷    Доступность"),
         ):
-            button = ttk.Button(sidebar, text=title, command=lambda name=key: self.show(name))
+            button = ttk.Button(sidebar, text=title, style="Nav.TButton", command=lambda name=key: self.show(name))
             button.pack(fill="x", padx=14, pady=4)
             button.state(["disabled"])
             self.nav_buttons[key] = button
         self.db_label = tk.Label(sidebar, text="● Подключение...", bg=theme.PANEL,
                                  fg=theme.MUTED, font=(theme.FONT, 10), anchor="w", wraplength=190)
         self.db_label.pack(side="bottom", fill="x", padx=20, pady=24)
-        self.content = ttk.Frame(self.root, padding=(28, 24))
+        self.content = ttk.Frame(self.root, padding=(theme.CONTENT_PAD, theme.CONTENT_PAD))
         self.content.pack(side="left", fill="both", expand=True)
         ttk.Label(self.content, text="Подключение к базе данных…", style="Title.TLabel").pack(anchor="w")
         ttk.Label(self.content, text="Подготовка схемы выполняется в фоне.", style="Muted.TLabel").pack(anchor="w", pady=12)
@@ -147,6 +153,8 @@ class Application:
                    "availability": AvailabilityScreen}
         for widget in self.content.winfo_children():
             widget.destroy()
+        for key, button in self.nav_buttons.items():
+            button.configure(style="Active.Nav.TButton" if key == name else "Nav.TButton")
         screen = screens[name](self.content, self, **kwargs)
         screen.pack(fill="both", expand=True)
         self.current_screen = screen

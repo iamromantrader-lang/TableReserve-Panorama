@@ -23,19 +23,16 @@ class DashboardScreen(Screen):
         cards = ttk.Frame(self)
         cards.pack(fill="x", pady=(22, 18))
         self.values = {}
-        for key, title in (("users", "Пользователи"), ("tables", "Столики"), ("bookings", "Брони")):
-            card = ttk.Frame(cards, style="Panel.TFrame", padding=18)
-            card.pack(side="left", fill="x", expand=True, padx=(0, 12))
+        for column, (key, title) in enumerate((("users", "Пользователи"),
+                                                ("tables", "Столики"),
+                                                ("bookings", "Бронирования"))):
+            cards.columnconfigure(column, weight=1, uniform="metric")
+            card = ttk.Frame(cards, style="Card.TFrame", padding=18)
+            card.grid(row=0, column=column, sticky="nsew", padx=6)
             ttk.Label(card, text=title, style="PanelMuted.TLabel").pack(anchor="w")
             value = ttk.Label(card, text="—", style="CardValue.TLabel")
             value.pack(anchor="w", pady=(8, 0))
             self.values[key] = value
-        db_card = ttk.Frame(cards, style="Panel.TFrame", padding=18)
-        db_card.pack(side="left", fill="x", expand=True)
-        ttk.Label(db_card, text="База данных", style="PanelMuted.TLabel").pack(anchor="w")
-        self.db_state = tk.Label(db_card, text="● Подключена", bg=theme.PANEL, fg=theme.GREEN,
-                                 font=(theme.FONT, 15, "bold"), anchor="w")
-        self.db_state.pack(anchor="w", pady=(10, 0))
         actions = components.toolbar(self)
         ttk.Button(actions, text="Новая бронь", style="Accent.TButton",
                    command=lambda: self.app.show("bookings", open_create=True)).pack(side="left", padx=(0, 8))
@@ -44,10 +41,11 @@ class DashboardScreen(Screen):
         ttk.Button(actions, text="Добавить пользователя",
                    command=lambda: self.app.show("users", open_create=True)).pack(side="left")
         ttk.Button(actions, text="Обновить", command=self.refresh).pack(side="right")
-        ttk.Label(self, text="Последние бронирования", font=(theme.FONT, 14, "bold")).pack(anchor="w", pady=(8, 12))
-        self.view = components.table_view(self, ("user", "table", "time"),
-                                          ("Пользователь", "Столик", "Начало · Москва"))
+        ttk.Label(self, text="Последние бронирования", style="Section.TLabel").pack(anchor="w", pady=(8, 12))
+        self.view = components.table_view(self, ("user", "table", "start", "end"),
+                                          ("Пользователь", "Столик", "Начало", "Окончание"))
         self.status = components.status_label(self)
+        components.expand_table(self.view)
         self.refresh()
 
     def refresh(self) -> None:
@@ -60,13 +58,13 @@ class DashboardScreen(Screen):
             LOGGER.info("DashboardScreen.refresh.work")
             return (backend.list_users(), backend.list_tables(), backend.list_bookings())
 
-        self.note("Загрузка…", ok=False)
+        self.note("Загрузка…", loading=True)
         self.run(work, self._loaded, self._load_error)
 
     def _load_error(self, error: Exception) -> None:
         """Показать недоступность БД после ошибки обновления."""
         LOGGER.info("DashboardScreen._load_error")
-        self.db_state.configure(text="● Нет соединения", fg=theme.RED)
+        self.app.db_label.configure(text="● База недоступна", fg=theme.RED)
         self.note(friendly_error(error), ok=False)
 
     def _loaded(self, data: tuple) -> None:
@@ -83,7 +81,8 @@ class DashboardScreen(Screen):
             self.view.insert("", "end", values=(
                 user_names.get(booking.user_id, "Удалён"),
                 f"№ {table_numbers.get(booking.table_id, '?')}",
-                display_stamp(booking.start_at),
+                display_stamp(booking.start_at), display_stamp(booking.end_at),
             ))
-        self.db_state.configure(text="● Подключена", fg=theme.GREEN)
+        components.stripe_rows(self.view)
+        self.app.db_label.configure(text="● База подключена", fg=theme.GREEN)
         self.note("Данные обновлены")
