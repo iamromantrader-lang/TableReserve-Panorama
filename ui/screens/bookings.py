@@ -19,7 +19,7 @@ class BookingsScreen(Screen):
     """Показывает брони с именами гостей и номерами столов."""
 
     def __init__(self, parent, app, *, open_create: bool = False, prefill: dict | None = None,
-                 focus_table_id: int | None = None) -> None:
+                 focus_table_id: int | None = None, focus_booking_id: int | None = None) -> None:
         """Построить фильтры и загрузить связанные списки."""
         LOGGER.info("BookingsScreen.__init__")
         super().__init__(parent, app)
@@ -31,6 +31,7 @@ class BookingsScreen(Screen):
         self.open_on_load = open_create or prefill is not None
         self.prefill = prefill
         self.focus_table_id = focus_table_id
+        self.focus_booking_id = focus_booking_id
         components.header(self, "Бронирования", "Управление бронированиями столиков").pack(fill="x")
         controls = components.toolbar(self)
         ttk.Button(controls, text="Обновить", command=self.refresh).pack(side="left", padx=(0, 8))
@@ -108,6 +109,10 @@ class BookingsScreen(Screen):
         self.focus_table_id = None
         self.note("Данные обновлены")
         self._render()
+        if self.focus_booking_id is not None and self.view.exists(str(self.focus_booking_id)):
+            self.view.selection_set(str(self.focus_booking_id))
+            self.view.see(str(self.focus_booking_id))
+            self.focus_booking_id = None
         if self.open_on_load:
             self.open_on_load = False
             self._create(self.prefill)
