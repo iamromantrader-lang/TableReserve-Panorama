@@ -53,8 +53,8 @@ def table_view(parent: tk.Widget, columns: tuple[str, ...], headings: tuple[str,
 
     view.configure(yscrollcommand=lambda first, last: update_scrollbar(scrollbar, first, last),
                    xscrollcommand=lambda first, last: update_scrollbar(horizontal, first, last))
-    view.tag_configure("stripe_even", background=theme.PANEL, foreground=theme.TEXT)
-    view.tag_configure("stripe_odd", background=theme.ROW_ALT, foreground=theme.TEXT)
+    view.tag_configure("stripe_even", background=theme.PANEL)
+    view.tag_configure("stripe_odd", background=theme.ROW_ALT)
     holder.columnconfigure(0, weight=1)
     holder.rowconfigure(0, weight=1)
     view.grid(row=0, column=0, sticky="nsew")

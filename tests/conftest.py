@@ -42,9 +42,9 @@ def records(db):
     class TrackedBackend(Backend):
         """Учесть ID каждой успешно созданной тестом брони, включая вызовы из потоков."""
 
-        def create_booking(self, user_id, table_id, start_at, end_at):
+        def create_booking(self, user_id, table_id, start_at, end_at, status="CONFIRMED"):
             """Записать только ID брони, которую действительно создал этот Backend."""
-            result = super().create_booking(user_id, table_id, start_at, end_at)
+            result = super().create_booking(user_id, table_id, start_at, end_at, status)
             with booking_lock:
                 booking_ids.add(result.id)
             return result

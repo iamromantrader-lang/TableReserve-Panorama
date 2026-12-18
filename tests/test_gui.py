@@ -62,6 +62,8 @@ def select_row(screen, row_id):
 @pytest.fixture
 def gui(db, monkeypatch, request):
     """Запустить Application напрямую с защитой тестовой базы."""
+    # Закрытые Tk-виджеты предыдущих тестов должны собраться до запуска DB worker.
+    gc.collect()
     assert db.config.name == "table_reserve_test"
     assert db.config.port == 5433
     assert db.expected_database == "table_reserve_test"
@@ -114,6 +116,9 @@ def gui(db, monkeypatch, request):
                 with suppress(tk.TclError):
                     if root.winfo_exists():
                         root.destroy()
+                # Дождаться рабочих потоков до сборки Tk-объектов в этом потоке.
+                if app is not None:
+                    app.executor.shutdown(wait=True, cancel_futures=True)
                 # Собрать циклы Tk в потоке, где создан Tcl-интерпретатор.
                 del app, root
                 gc.collect()
@@ -391,6 +396,91 @@ def test_booking_edit_preserves_unedited_seconds(gui, own_data):
     assert updated.end_at == end
 
 
+def test_booking_status_color_survives_row_stripes(gui, own_data):
+    root, app, _messages = gui
+    guest = app.backend.create_user("GUI Status", own_data.email)
+    own_data.record_user(guest)
+    table = app.backend.create_table(own_data.number, 4)
+    own_data.record_table(table)
+    booking = app.backend.create_booking(guest.id, table.id, START, START + timedelta(hours=1), "PENDING")
+    own_data.record_booking(booking)
+    app.show("bookings")
+    screen = app.current_screen
+    spin(root, lambda: not app.pending and str(booking.id) in screen.view.get_children())
+    assert screen.view.set(str(booking.id), "booking_status") == "Ожидает подтверждения"
+    tags = screen.view.item(str(booking.id), "tags")
+    assert "PENDING" in tags
+    assert any(tag.startswith("stripe_") for tag in tags)
+    def luminance(color):
+        channels = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+        linear = [value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4 for value in channels]
+        return sum(weight * value for weight, value in zip((0.2126, 0.7152, 0.0722), linear))
+
+    for status, color in theme.STATUS_COLORS.items():
+        assert str(screen.view.tag_configure(status, "foreground")) == color
+        for background in (theme.PANEL, theme.ROW_ALT):
+            a, b = sorted((luminance(color), luminance(background)))
+            assert (b + 0.05) / (a + 0.05) >= 4.5
+    assert all(not screen.view.tag_configure(tag, "foreground") for tag in tags if tag.startswith("stripe_"))
+
+
+def test_booking_status_filter_and_change_action(gui, own_data):
+    root, app, _messages = gui
+    guest = app.backend.create_user("GUI Lifecycle", own_data.email)
+    own_data.record_user(guest)
+    table = app.backend.create_table(own_data.number, 4)
+    own_data.record_table(table)
+    booking = app.backend.create_booking(guest.id, table.id, START, START + timedelta(hours=1), "PENDING")
+    own_data.record_booking(booking)
+    app.show("bookings")
+    screen = app.current_screen
+    spin(root, lambda: not app.pending and str(booking.id) in screen.view.get_children())
+    screen.status_filter.set("Подтверждена")
+    screen._render()
+    assert str(booking.id) not in screen.view.get_children()
+
+
+    screen.status_filter.set("Ожидает подтверждения")
+    screen._render()
+    assert str(booking.id) in screen.view.get_children()
+    select_row(screen, booking.id)
+    screen._selection_changed()
+    assert "disabled" not in screen.change_status_button.state()
+    screen.change_status_button.invoke()
+    dialog = dialog_for(screen)
+    assert dialog is not None
+    set_field(dialog, "status", "Подтверждена")
+    dialog._save()
+    spin(root, lambda: dialog_for(screen) is None and not app.pending)
+    assert app.backend.get_booking(booking.id).status == "CONFIRMED"
+    assert str(booking.id) not in screen.view.get_children()
+
+
+def test_terminal_booking_cannot_open_edit_with_return_or_double_click(gui, own_data):
+    """Конечный статус закрывает редактирование и обход кнопки событиями таблицы."""
+    root, app, _messages = gui
+    guest = app.backend.create_user("GUI Terminal", own_data.email)
+    own_data.record_user(guest)
+    table = app.backend.create_table(own_data.number, 4)
+    own_data.record_table(table)
+    booking = app.backend.create_booking(guest.id, table.id, START, START + timedelta(hours=1))
+    own_data.record_booking(booking)
+    app.backend.change_booking_status(booking.id, "CANCELLED")
+    app.show("bookings")
+    screen = app.current_screen
+    spin(root, lambda: not app.pending and str(booking.id) in screen.view.get_children())
+    select_row(screen, booking.id)
+    screen._selection_changed()
+    assert "disabled" in screen.edit_button.state()
+    screen.view.event_generate("<Return>", when="tail")
+    root.update()
+    assert dialog_for(screen) is None
+    assert screen.view.bind("<Double-1>")
+    screen._edit()
+    root.update()
+    assert dialog_for(screen) is None
+
+
 def test_booking_filter_status_recovers_and_survives_refresh(gui):
     """Ошибка даты сохраняется после загрузки и снимается после исправления."""
     root, app, _messages = gui
@@ -525,7 +615,7 @@ def test_dashboard_columns_and_equal_metric_cards(gui):
     root, app, _messages = gui
     screen = app.current_screen
     spin(root, lambda: not app.pending)
-    assert screen.view["columns"] == ("user", "table", "start", "end")
+    assert screen.view["columns"] == ("user", "table", "start", "end", "booking_status")
     assert int(screen.values["users"].cget("text")) == len(app.backend.list_users())
     assert int(screen.values["tables"].cget("text")) == len(app.backend.list_tables())
     assert int(screen.values["bookings"].cget("text")) == len(app.backend.list_bookings())

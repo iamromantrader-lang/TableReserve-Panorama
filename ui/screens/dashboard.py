@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from ui import components, theme
+from models.booking import STATUS_LABELS
 from ui.formatting import display_stamp, friendly_error
 from ui.screens.base import Screen
 
@@ -42,8 +43,8 @@ class DashboardScreen(Screen):
                    command=lambda: self.app.show("users", open_create=True)).pack(side="left")
         ttk.Button(actions, text="Обновить", command=self.refresh).pack(side="right")
         ttk.Label(self, text="Последние бронирования", style="Section.TLabel").pack(anchor="w", pady=(8, 12))
-        self.view = components.table_view(self, ("user", "table", "start", "end"),
-                                          ("Пользователь", "Столик", "Начало", "Окончание"))
+        self.view = components.table_view(self, ("user", "table", "start", "end", "booking_status"),
+                                          ("Пользователь", "Столик", "Начало", "Окончание", "Статус"))
         self.status = components.status_label(self)
         components.expand_table(self.view)
         self.refresh()
@@ -81,7 +82,7 @@ class DashboardScreen(Screen):
             self.view.insert("", "end", values=(
                 user_names.get(booking.user_id, "Удалён"),
                 f"№ {table_numbers.get(booking.table_id, '?')}",
-                display_stamp(booking.start_at), display_stamp(booking.end_at),
+                display_stamp(booking.start_at), display_stamp(booking.end_at), STATUS_LABELS[booking.status],
             ))
         components.stripe_rows(self.view)
         self.app.db_label.configure(text="● База подключена", fg=theme.GREEN)

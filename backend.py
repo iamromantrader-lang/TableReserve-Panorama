@@ -3,7 +3,7 @@
 import logging
 from datetime import datetime
 
-from models.booking import Booking, utc_interval
+from models.booking import Booking, BLOCKING_STATUSES, STATUS_TRANSITIONS, utc_interval
 from models.table import Table
 from models.user import User
 from postgres_driver import Database
@@ -116,7 +116,7 @@ class Backend:
     def _available(self, cursor, table_id: int, start_at: datetime, end_at: datetime, exclude_booking_id: int | None = None) -> bool:
         """Проверить пересечение интервалов в текущей транзакции."""
         LOGGER.info("Backend._available")
-        sql = "SELECT id FROM bookings WHERE table_id = %s AND start_at < %s AND end_at > %s"
+        sql = "SELECT id FROM bookings WHERE table_id = %s AND status IN ('PENDING', 'CONFIRMED', 'SEATED') AND start_at < %s AND end_at > %s"
         params: tuple = (table_id, end_at, start_at)
         if exclude_booking_id is not None:
             sql += " AND id <> %s"
@@ -135,24 +135,26 @@ class Backend:
                 raise ValueError("Стол не найден")
             return self._available(cursor, table_id, start, end, exclude_booking_id)
 
-    def create_booking(self, user_id: int, table_id: int, start_at: datetime, end_at: datetime) -> Booking:
+    def create_booking(self, user_id: int, table_id: int, start_at: datetime, end_at: datetime, status: str = "CONFIRMED") -> Booking:
         """Под блокировкой стола создать бронирование без пересечения."""
         LOGGER.info("Backend.create_booking")
         start, end = utc_interval(start_at, end_at)
+        if status not in ("PENDING", "CONFIRMED"):
+            raise ValueError("Новая бронь может ожидать подтверждения или быть подтверждена")
         with self.db.transaction() as cursor:
             self.db.execute(cursor, "SELECT id FROM restaurant_tables WHERE id = %s FOR UPDATE", (table_id,))
             if cursor.fetchone() is None:
                 raise ValueError("Стол не найден")
             if not self._available(cursor, table_id, start, end):
                 raise ValueError("Стол занят в указанное время")
-            self.db.execute(cursor, "INSERT INTO bookings (user_id, table_id, start_at, end_at) VALUES (%s, %s, %s, %s) RETURNING id, user_id, table_id, start_at, end_at", (user_id, table_id, start, end))
+            self.db.execute(cursor, "INSERT INTO bookings (user_id, table_id, start_at, end_at, status) VALUES (%s, %s, %s, %s, %s) RETURNING id, user_id, table_id, start_at, end_at, status", (user_id, table_id, start, end, status))
             return _booking(cursor.fetchone())
 
     def get_booking(self, booking_id: int) -> Booking | None:
         """Вернуть бронирование по id или None."""
         LOGGER.info("Backend.get_booking")
         with self.db.transaction() as cursor:
-            self.db.execute(cursor, "SELECT id, user_id, table_id, start_at, end_at FROM bookings WHERE id = %s", (booking_id,))
+            self.db.execute(cursor, "SELECT id, user_id, table_id, start_at, end_at, status FROM bookings WHERE id = %s", (booking_id,))
             row = cursor.fetchone()
             return _booking(row) if row else None
 
@@ -160,7 +162,7 @@ class Backend:
         """Вернуть бронирования по времени начала и id."""
         LOGGER.info("Backend.list_bookings")
         with self.db.transaction() as cursor:
-            self.db.execute(cursor, "SELECT id, user_id, table_id, start_at, end_at FROM bookings ORDER BY start_at, id")
+            self.db.execute(cursor, "SELECT id, user_id, table_id, start_at, end_at, status FROM bookings ORDER BY start_at, id")
             return [_booking(row) for row in cursor.fetchall()]
 
     def get_all_bookings(self) -> list[Booking]:
@@ -173,15 +175,35 @@ class Backend:
         LOGGER.info("Backend.update_booking")
         start, end = utc_interval(start_at, end_at)
         with self.db.transaction() as cursor:
-            self.db.execute(cursor, "SELECT id FROM bookings WHERE id = %s FOR UPDATE", (booking_id,))
-            if cursor.fetchone() is None:
+            self.db.execute(cursor, "SELECT status FROM bookings WHERE id = %s FOR UPDATE", (booking_id,))
+            row = cursor.fetchone()
+            if row is None:
                 return None
+            if row[0] not in BLOCKING_STATUSES:
+                raise ValueError("Нельзя изменить завершённую или отменённую бронь")
             self.db.execute(cursor, "SELECT id FROM restaurant_tables WHERE id = %s FOR UPDATE", (table_id,))
             if cursor.fetchone() is None:
                 raise ValueError("Стол не найден")
             if not self._available(cursor, table_id, start, end, booking_id):
                 raise ValueError("Стол занят в указанное время")
-            self.db.execute(cursor, "UPDATE bookings SET user_id = %s, table_id = %s, start_at = %s, end_at = %s WHERE id = %s RETURNING id, user_id, table_id, start_at, end_at", (user_id, table_id, start, end, booking_id))
+            self.db.execute(cursor, "UPDATE bookings SET user_id = %s, table_id = %s, start_at = %s, end_at = %s WHERE id = %s RETURNING id, user_id, table_id, start_at, end_at, status", (user_id, table_id, start, end, booking_id))
+            return _booking(cursor.fetchone())
+
+    def change_booking_status(self, booking_id: int, status: str) -> Booking | None:
+        """Сменить статус брони только по разрешённому переходу."""
+        LOGGER.info("Backend.change_booking_status")
+        if status not in STATUS_TRANSITIONS:
+            raise ValueError("Недопустимый статус бронирования")
+        with self.db.transaction() as cursor:
+            self.db.execute(cursor, "SELECT table_id, status FROM bookings WHERE id = %s FOR UPDATE", (booking_id,))
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            table_id, current = row
+            if status not in STATUS_TRANSITIONS[current]:
+                raise ValueError("Недопустимый переход статуса бронирования")
+            self.db.execute(cursor, "SELECT id FROM restaurant_tables WHERE id = %s FOR UPDATE", (table_id,))
+            self.db.execute(cursor, "UPDATE bookings SET status = %s WHERE id = %s RETURNING id, user_id, table_id, start_at, end_at, status", (status, booking_id))
             return _booking(cursor.fetchone())
 
     def delete_booking(self, booking_id: int) -> bool:

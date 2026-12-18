@@ -9,6 +9,7 @@ from tkinter import ttk
 from typing import Callable
 
 from ui import theme
+from ui.datetime_inputs import DateInput, DurationPicker, TimeInput
 
 
 LOGGER = logging.getLogger(__name__)
@@ -59,8 +60,13 @@ class FormDialog(tk.Toplevel):
         for key, label, value, choices in fields:
             ttk.Label(form, text=label, style="Panel.TLabel").pack(anchor="w", pady=(8, 4))
             if choices is None:
-                widget = ttk.Entry(form, width=38)
-                widget.insert(0, value)
+                if key.endswith("_date"):
+                    widget = DateInput(form, value, width=38)
+                elif key.endswith("_time"):
+                    widget = TimeInput(form, value, width=36)
+                else:
+                    widget = ttk.Entry(form, width=38)
+                    widget.insert(0, value)
             else:
                 widget = ttk.Combobox(form, width=36, values=choices, state="readonly")
                 if value in choices:
@@ -69,6 +75,9 @@ class FormDialog(tk.Toplevel):
                     widget.current(0)
             widget.pack(fill="x", pady=(0, 3))
             self.inputs[key] = widget
+        if {"start_date", "start_time", "end_date", "end_time"} <= self.inputs.keys():
+            ttk.Label(form, text="Быстрая длительность", style="Panel.TLabel").pack(anchor="w", pady=(8, 4))
+            DurationPicker(form, self.inputs).pack(anchor="w")
         actions = ttk.Frame(body, style="Panel.TFrame")
         actions.pack(fill="x", pady=(10, 0))
         self.cancel_button = ttk.Button(actions, text="Отмена", command=self._request_close)

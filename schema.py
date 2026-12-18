@@ -29,7 +29,8 @@ def _overlap_constraint_state(database: Database, cursor) -> tuple[bool, bool]:
         return False, False
     constraint_type, validated, definition, method, index_valid, index_ready = row
     canonical = " ".join(definition.split())
-    expected = r"EXCLUDE USING gist \(table_id WITH =, tstzrange\(start_at, end_at, '\[\)'(?:::text)?\) WITH &&\)"
+    expected = (r"EXCLUDE USING gist \(table_id WITH =, tstzrange\(start_at, end_at, '\[\)'(?:::text)?\) WITH &&\) "
+                r"WHERE \(\(status = ANY \(ARRAY\['PENDING'::text, 'CONFIRMED'::text, 'SEATED'::text\]\)\)\)")
     valid = (
         constraint_type == "x"
         and validated is True
@@ -67,8 +68,9 @@ def initialize_schema(database: Database, *, cursor=None) -> bool:
                 table_id BIGINT NOT NULL REFERENCES restaurant_tables(id) ON DELETE RESTRICT,
                 start_at TIMESTAMPTZ NOT NULL,
                 end_at TIMESTAMPTZ NOT NULL,
+                status TEXT NOT NULL DEFAULT 'CONFIRMED',
                 CONSTRAINT bookings_valid_interval CHECK (start_at < end_at),
-                CONSTRAINT bookings_exact_unique UNIQUE (table_id, start_at, end_at)
+                CONSTRAINT bookings_status_check CHECK (status IN ('PENDING', 'CONFIRMED', 'SEATED', 'COMPLETED', 'CANCELLED', 'NO_SHOW'))
             )
         """)
         exists, valid = _overlap_constraint_state(database, cursor)
@@ -81,7 +83,7 @@ def initialize_schema(database: Database, *, cursor=None) -> bool:
                 EXCLUDE USING gist (
                     table_id WITH =,
                     tstzrange(start_at, end_at, '[)') WITH &&
-                )
+                ) WHERE (status IN ('PENDING', 'CONFIRMED', 'SEATED'))
             """)
             _, valid = _overlap_constraint_state(database, cursor)
             if not valid:
@@ -103,7 +105,7 @@ def _validate_core_constraints(database: Database, cursor) -> None:
     constraints = {}
     for table, kind, definition, validated, index_valid in cursor.fetchall():
         usable = validated and (kind not in {"u", "p"} or index_valid)
-        constraints.setdefault(table, []).append((kind, " ".join(definition.lower().split()), usable))
+        constraints.setdefault(table, []).append((kind, " ".join(definition.split()), usable))
     required = {
         "app_users": (("p", "primary key (id)"), ("u", "unique (email)"),
                       ("c", re.escape("check ((length(trim(both from name)) > 0))")),
@@ -111,14 +113,15 @@ def _validate_core_constraints(database: Database, cursor) -> None:
         "restaurant_tables": (("p", "primary key (id)"), ("u", "unique (number)"),
                               ("c", r"check \(\(+number > 0\)+\)"),
                               ("c", r"check \(\(+capacity > 0\)+\)")),
-        "bookings": (("p", "primary key (id)"), ("u", "unique (table_id, start_at, end_at)"),
+        "bookings": (("p", "primary key (id)"),
                      ("f", "foreign key (user_id) references app_users(id) on delete restrict"),
                      ("f", "foreign key (table_id) references restaurant_tables(id) on delete restrict"),
-                     ("c", r"check \(\(+start_at < end_at\)+\)")),
+                     ("c", r"check \(\(+start_at < end_at\)+\)"),
+                     ("c", r"CHECK \(\(status = ANY \(ARRAY\['PENDING'::text, 'CONFIRMED'::text, 'SEATED'::text, 'COMPLETED'::text, 'CANCELLED'::text, 'NO_SHOW'::text\]\)\)\)")),
     }
     for table, expected in required.items():
         if any(not any(kind == wanted_kind and (
-                           re.fullmatch(fragment, definition) if wanted_kind == "c" else fragment == definition
+                           re.fullmatch(fragment, definition, re.IGNORECASE if table != "bookings" or "status" not in fragment else 0) if wanted_kind == "c" else fragment.lower() == definition.lower()
                        ) and valid
                        for kind, definition, valid in constraints.get(table, ()))
                for wanted_kind, fragment in expected):
@@ -133,10 +136,29 @@ def _validate_core_constraints(database: Database, cursor) -> None:
     for table, columns in {
         "app_users": ("id", "name", "email"),
         "restaurant_tables": ("id", "number", "capacity"),
-        "bookings": ("id", "user_id", "table_id", "start_at", "end_at"),
+        "bookings": ("id", "user_id", "table_id", "start_at", "end_at", "status"),
     }.items():
         if any((table, column) not in not_null for column in columns):
             raise RuntimeError("Схема базы содержит необязательные поля")
+    database.execute(cursor, """
+        SELECT pg_get_expr(d.adbin, d.adrelid)
+        FROM pg_attribute a LEFT JOIN pg_attrdef d
+          ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+        WHERE a.attrelid = 'bookings'::regclass AND a.attname = 'status'
+    """)
+    row = cursor.fetchone()
+    if row is None or row[0] != "'CONFIRMED'::text":
+        raise RuntimeError("Неверное значение статуса по умолчанию")
+    database.execute(cursor, """
+        SELECT 1 FROM pg_constraint c
+        WHERE c.conrelid = 'bookings'::regclass AND c.contype = 'u'
+          AND (SELECT array_agg(a.attname ORDER BY a.attname)
+               FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ordinality)
+               JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum)
+              = ARRAY['end_at', 'start_at', 'table_id']::name[]
+    """)
+    if cursor.fetchone() is not None:
+        raise RuntimeError("Старое ограничение уникальности блокирует повторное бронирование")
 
 
 def _seed_user(database: Database, cursor, name: str, email: str) -> int:

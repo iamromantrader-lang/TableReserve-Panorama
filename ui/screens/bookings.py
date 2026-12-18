@@ -4,9 +4,10 @@ import logging
 from datetime import datetime, timedelta
 from tkinter import messagebox, ttk
 
-from models.booking import Booking, utc_interval
-from ui import components
+from models.booking import Booking, STATUS_LABELS, STATUS_TRANSITIONS, utc_interval
+from ui import components, theme
 from ui.dialogs import FormDialog
+from ui.datetime_inputs import DateInput
 from ui.formatting import DATE_HINT, LOCAL_ZONE, display_date, display_stamp, format_date, local_date, local_time, parse_date, parse_local, places
 from ui.screens.base import Screen
 
@@ -32,14 +33,19 @@ class BookingsScreen(Screen):
         controls = components.toolbar(self)
         ttk.Button(controls, text="Обновить", command=self.refresh).pack(side="left", padx=(0, 8))
         ttk.Label(controls, text="Дата:").pack(side="left", padx=(8, 4))
-        self.date_filter = ttk.Entry(controls, width=13)
+        self.date_filter = DateInput(controls, on_change=self._render, width=13)
         self.date_filter.pack(side="left", padx=(0, 8))
-        self.date_filter.bind("<KeyRelease>", lambda _event: self._render())
-        self.date_filter.insert(0, "")
         ttk.Label(controls, text="Столик:").pack(side="left", padx=(4, 4))
         self.table_filter = ttk.Combobox(controls, width=22, state="readonly")
         self.table_filter.pack(side="left")
         self.table_filter.bind("<<ComboboxSelected>>", lambda _event: self._render())
+        status_controls = ttk.Frame(self)
+        status_controls.pack(fill="x", pady=(0, 8))
+        ttk.Label(status_controls, text="Статус:").pack(side="left", padx=(0, 4))
+        self.status_filter = ttk.Combobox(status_controls, width=23, state="readonly", values=("Все статусы", *STATUS_LABELS.values()))
+        self.status_filter.set("Все статусы")
+        self.status_filter.pack(side="left")
+        self.status_filter.bind("<<ComboboxSelected>>", lambda _event: self._render())
         actions = ttk.Frame(self)
         actions.pack(fill="x", pady=(0, 12))
         ttk.Button(actions, text="Новая бронь", style="Accent.TButton", command=self._create).pack(side="right")
@@ -47,10 +53,15 @@ class BookingsScreen(Screen):
         self.delete_button.pack(side="right", padx=8)
         self.edit_button = ttk.Button(actions, text="Изменить", command=self._edit)
         self.edit_button.pack(side="right")
+        self.change_status_button = ttk.Button(actions, text="Изменить статус", command=self._change_status)
+        self.change_status_button.pack(side="right", padx=8)
+        self.change_status_button.state(["disabled"])
         self.edit_button.state(["disabled"])
         self.delete_button.state(["disabled"])
-        self.view = components.table_view(self, ("user", "table", "start", "end"),
-                                          ("Пользователь", "Столик", "Начало", "Окончание"))
+        self.view = components.table_view(self, ("user", "table", "start", "end", "booking_status"),
+                                          ("Пользователь", "Столик", "Начало", "Окончание", "Статус"))
+        for key, color in theme.STATUS_COLORS.items():
+            self.view.tag_configure(key, foreground=color)
         self.view.bind("<Double-1>", lambda _event: self._edit())
         self.view.bind("<Return>", lambda _event: self._edit())
         self.view.bind("<<TreeviewSelect>>", self._selection_changed, add="+")
@@ -120,10 +131,12 @@ class BookingsScreen(Screen):
                 continue
             if table_id is not None and booking.table_id != table_id:
                 continue
-            self.view.insert("", "end", iid=str(booking.id), values=(
+            if self.status_filter.get() not in ("Все статусы", STATUS_LABELS[booking.status]):
+                continue
+            self.view.insert("", "end", iid=str(booking.id), tags=(booking.status,), values=(
                 names.get(booking.user_id, "Удалён"),
                 f"№ {numbers.get(booking.table_id, '?')}",
-                display_stamp(booking.start_at), display_stamp(booking.end_at),
+                display_stamp(booking.start_at), display_stamp(booking.end_at), STATUS_LABELS[booking.status],
             ))
         components.stripe_rows(self.view)
         self.note("Фильтр применён" if day else "Данные обновлены")
@@ -132,8 +145,25 @@ class BookingsScreen(Screen):
         """Включить действия только для выбранной существующей строки."""
         enabled = self._selected() is not None
         state = ["!disabled"] if enabled else ["disabled"]
-        self.edit_button.state(state)
+        self.edit_button.state(state if self._selected() and STATUS_TRANSITIONS[self._selected().status] else ["disabled"])
         self.delete_button.state(state)
+        self.change_status_button.state(["!disabled"] if self._selected() and STATUS_TRANSITIONS[self._selected().status] else ["disabled"])
+
+    def _change_status(self) -> None:
+        booking = self._selected()
+        if booking is None:
+            return
+        choices = STATUS_TRANSITIONS[booking.status]
+        if not choices:
+            return
+        labels = {STATUS_LABELS[key]: key for key in choices}
+        def submit(values, dialog):
+            status = labels.get(values["status"])
+            if status is None:
+                messagebox.showerror("Статус", "Выберите статус.", parent=dialog)
+                return
+            self.save(lambda: self.backend.change_booking_status(booking.id, status), dialog, "Статус изменён")
+        FormDialog(self, "Изменить статус", [("status", "Новый статус", "", tuple(labels))], submit)
 
     def _selected(self) -> Booking | None:
         """Вернуть выбранную бронь или None."""
@@ -154,6 +184,8 @@ class BookingsScreen(Screen):
         booking = self._selected()
         if booking is None:
             messagebox.showinfo("Выбор", "Выберите бронь в таблице.", parent=self)
+            return
+        if not STATUS_TRANSITIONS[booking.status]:
             return
         self._form(booking)
 
@@ -209,19 +241,26 @@ class BookingsScreen(Screen):
                 return
             backend = self.backend
             if booking is None:
-                work = lambda: backend.create_booking(user_id, table_id, start_at, end_at)
+                status = {label: key for key, label in STATUS_LABELS.items()}.get(values["status"])
+                if status not in ("PENDING", "CONFIRMED"):
+                    messagebox.showerror("Статус", "Выберите статус.", parent=dialog)
+                    return
+                work = lambda: backend.create_booking(user_id, table_id, start_at, end_at, status)
             else:
                 work = lambda: backend.update_booking(booking.id, user_id, table_id, start_at, end_at)
             self.save(work, dialog, "Бронь сохранена")
 
-        FormDialog(self, "Новая бронь" if booking is None else "Изменить бронь", [
+        fields = [
             ("user", "Пользователь", user_label, tuple(self.user_labels)),
             ("table", "Столик", table_label, tuple(self.table_labels)),
             ("start_date", f"Дата начала · {DATE_HINT}", local_date(start), None),
             ("start_time", "Время начала · ЧЧ:ММ", local_time(start), None),
             ("end_date", f"Дата окончания · {DATE_HINT}", local_date(end), None),
             ("end_time", "Время конца · ЧЧ:ММ", local_time(end), None),
-        ], submit)
+        ]
+        if booking is None:
+            fields.append(("status", "Статус", STATUS_LABELS["CONFIRMED"], (STATUS_LABELS["CONFIRMED"], STATUS_LABELS["PENDING"])))
+        FormDialog(self, "Новая бронь" if booking is None else "Изменить бронь", fields, submit)
 
     def _delete(self) -> None:
         """Удалить бронь после подтверждения."""

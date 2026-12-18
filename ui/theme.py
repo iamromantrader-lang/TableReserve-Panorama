@@ -17,6 +17,14 @@ BROWN = "#654A2D"
 WARN = "#E5B354"
 GREEN = "#65C75D"
 RED = "#E88373"
+STATUS_COLORS = {
+    "PENDING": WARN,
+    "CONFIRMED": "#80B8F0",
+    "SEATED": GREEN,
+    "COMPLETED": MUTED,
+    "CANCELLED": RED,
+    "NO_SHOW": "#C78E8E",
+}
 BORDER = "#53483C"
 ROW_ALT = "#292522"
 SCROLL_THUMB = "#49413A"
@@ -48,6 +56,9 @@ def apply_theme(root: tk.Tk) -> None:
     style.configure("Title.TLabel", background=BG, foreground=TEXT, font=(FONT, 23, "bold"))
     style.configure("CardValue.TLabel", background=PANEL, foreground=GOLD, font=(FONT, 26, "bold"))
     style.configure("TButton", padding=(13, 9), background=PANEL_ALT, foreground=TEXT, borderwidth=1, bordercolor=BORDER, relief="flat", focusthickness=2, focuscolor=GOLD)
+    style.configure("Duration.TButton", padding=(6, 5), background=PANEL_ALT, foreground=TEXT,
+                    borderwidth=1, bordercolor=BORDER, relief="flat", focusthickness=2, focuscolor=GOLD)
+    style.map("Duration.TButton", background=[("active", BORDER)], bordercolor=[("focus", GOLD)])
     style.map("TButton", background=[("active", BORDER), ("disabled", PANEL)], bordercolor=[("focus", GOLD)])
     style.configure("Accent.TButton", background=GOLD, foreground=BG, bordercolor=GOLD, font=(FONT, 10, "bold"))
     style.map("Accent.TButton", background=[("active", GOLD_HOVER), ("disabled", PANEL_ALT)])

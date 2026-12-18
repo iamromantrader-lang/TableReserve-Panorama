@@ -6,6 +6,7 @@ from tkinter import messagebox, ttk
 
 from models.booking import utc_interval
 from ui import components, theme
+from ui.datetime_inputs import DateInput, DurationPicker, TimeInput
 from ui.formatting import DATE_HINT, LOCAL_ZONE, friendly_error, local_date, parse_local, places
 from ui.screens.base import Screen
 
@@ -28,10 +29,10 @@ class AvailabilityScreen(Screen):
         panel.pack(fill="x", pady=(22, 0))
         ttk.Label(panel, text="Столик", style="PanelMuted.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 6))
         self.table = ttk.Combobox(panel, width=34, state="readonly")
-        self.table.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 16))
+        self.table.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 10))
         now = datetime.now(LOCAL_ZONE).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
         later = now + timedelta(hours=1)
-        self.fields: dict[str, ttk.Entry] = {}
+        self.fields: dict[str, ttk.Widget] = {}
         for row, key, title, value in (
             (2, "start_date", f"Дата начала · {DATE_HINT}", local_date(now)),
             (2, "start_time", "Время начала · ЧЧ:ММ", now.strftime("%H:%M")),
@@ -40,16 +41,17 @@ class AvailabilityScreen(Screen):
         ):
             column = 0 if key.endswith("date") else 1
             ttk.Label(panel, text=title, style="PanelMuted.TLabel").grid(row=row, column=column, sticky="w", padx=(0, 12), pady=(0, 6))
-            entry = ttk.Entry(panel, width=23)
-            entry.insert(0, value)
-            entry.grid(row=row + 1, column=column, sticky="ew", padx=(0, 12), pady=(0, 14))
-            entry.bind("<KeyRelease>", self._reset)
+            entry = (DateInput(panel, value, on_change=self._reset)
+                     if key.endswith("date") else TimeInput(panel, value, on_change=self._reset))
+            entry.grid(row=row + 1, column=column, sticky="ew", padx=(0, 12), pady=(0, 8))
             self.fields[key] = entry
+        ttk.Label(panel, text="Быстрая длительность", style="PanelMuted.TLabel").grid(row=6, column=0, columnspan=2, sticky="w")
+        DurationPicker(panel, self.fields, on_change=self._reset).grid(row=7, column=0, sticky="w", pady=(4, 0))
         panel.columnconfigure(0, weight=1)
         panel.columnconfigure(1, weight=1)
         self.table.bind("<<ComboboxSelected>>", self._reset)
         actions = ttk.Frame(panel, style="Panel.TFrame")
-        actions.grid(row=6, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        actions.grid(row=7, column=1, sticky="se", pady=(4, 0))
         ttk.Button(actions, text="Проверить", style="Accent.TButton", command=self._check).pack(side="left", padx=(0, 8))
         self.create_button = ttk.Button(actions, text="Создать бронь", command=self._create)
         self.create_button.pack(side="left")

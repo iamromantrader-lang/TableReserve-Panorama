@@ -45,6 +45,8 @@ def parse_local(date_text: str, time_text: str) -> datetime:
     LOGGER.info("formatting.parse_local")
     try:
         day = parse_date(date_text)
+        if not re.fullmatch(r"[0-2][0-9]:[0-5][0-9]", time_text.strip()):
+            raise ValueError
         value = datetime.strptime(f"{format_date(day)} {time_text.strip()}", f"{DATE_FORMAT} %H:%M")
     except (ValueError, OverflowError) as exc:
         raise ValueError(f"Укажите дату {DATE_HINT} и время ЧЧ:ММ") from exc
