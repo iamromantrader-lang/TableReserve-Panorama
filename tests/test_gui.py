@@ -514,7 +514,7 @@ def test_table_scrollbars_and_dark_selection(gui):
     assert not vertical.grid_info()
     assert not horizontal.grid_info()
     for index in range(80):
-        view.insert("", "end", values=(index + 1, 4))
+        view.insert("", "end", iid=str(index + 1), values=(index + 1, 4))
     components.stripe_rows(view)
     root.update()
     assert vertical.grid_info()

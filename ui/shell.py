@@ -64,6 +64,7 @@ class Application:
             ("dashboard", "⌂    Главная"), ("users", "♙    Пользователи"),
             ("tables", "▦    Столики"), ("bookings", "▣    Бронирования"),
             ("availability", "◷    Доступность"),
+            ("hall", "▦    Схема зала"),
         ):
             button = ttk.Button(sidebar, text=title, style="Nav.TButton", command=lambda name=key: self.show(name))
             button.pack(fill="x", padx=14, pady=4)
@@ -147,10 +148,11 @@ class Application:
         from ui.screens.dashboard import DashboardScreen
         from ui.screens.tables import TablesScreen
         from ui.screens.users import UsersScreen
+        from ui.screens.hall import HallScreen
 
         screens = {"dashboard": DashboardScreen, "users": UsersScreen,
                    "tables": TablesScreen, "bookings": BookingsScreen,
-                   "availability": AvailabilityScreen}
+                   "availability": AvailabilityScreen, "hall": HallScreen}
         for widget in self.content.winfo_children():
             widget.destroy()
         for key, button in self.nav_buttons.items():

@@ -18,7 +18,8 @@ LOGGER = logging.getLogger(__name__)
 class BookingsScreen(Screen):
     """Показывает брони с именами гостей и номерами столов."""
 
-    def __init__(self, parent, app, *, open_create: bool = False, prefill: dict | None = None) -> None:
+    def __init__(self, parent, app, *, open_create: bool = False, prefill: dict | None = None,
+                 focus_table_id: int | None = None) -> None:
         """Построить фильтры и загрузить связанные списки."""
         LOGGER.info("BookingsScreen.__init__")
         super().__init__(parent, app)
@@ -29,6 +30,7 @@ class BookingsScreen(Screen):
         self.table_labels: dict[str, int] = {}
         self.open_on_load = open_create or prefill is not None
         self.prefill = prefill
+        self.focus_table_id = focus_table_id
         components.header(self, "Бронирования", "Управление бронированиями столиков").pack(fill="x")
         controls = components.toolbar(self)
         ttk.Button(controls, text="Обновить", command=self.refresh).pack(side="left", padx=(0, 8))
@@ -101,7 +103,9 @@ class BookingsScreen(Screen):
         old_filter = self.table_filter.get()
         labels = ("Все столики", *self.table_labels.keys())
         self.table_filter.configure(values=labels)
-        self.table_filter.set(old_filter if old_filter in labels else "Все столики")
+        focus_label = next((label for label, tid in self.table_labels.items() if tid == self.focus_table_id), None)
+        self.table_filter.set(focus_label or (old_filter if old_filter in labels else "Все столики"))
+        self.focus_table_id = None
         self.note("Данные обновлены")
         self._render()
         if self.open_on_load:
