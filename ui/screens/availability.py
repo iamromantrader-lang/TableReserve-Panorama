@@ -6,7 +6,7 @@ from tkinter import messagebox, ttk
 
 from models.booking import utc_interval
 from ui import components, theme
-from ui.datetime_inputs import DateInput, DurationPicker, TimeInput
+from ui.datetime_inputs import DateInput, DurationPicker, TimeInput, booking_interval, next_day_hint
 from ui.formatting import DATE_HINT, LOCAL_ZONE, friendly_error, local_date, parse_local, places
 from ui.screens.base import Screen
 
@@ -34,19 +34,21 @@ class AvailabilityScreen(Screen):
         later = now + timedelta(hours=1)
         self.fields: dict[str, ttk.Widget] = {}
         for row, key, title, value in (
-            (2, "start_date", f"Дата начала · {DATE_HINT}", local_date(now)),
-            (2, "start_time", "Время начала · ЧЧ:ММ", now.strftime("%H:%M")),
-            (4, "end_date", f"Дата окончания · {DATE_HINT}", local_date(later)),
-            (4, "end_time", "Время конца · ЧЧ:ММ", later.strftime("%H:%M")),
+            (2, "date", f"Дата · {DATE_HINT}", local_date(now)),
+            (2, "start_time", "Начало · ЧЧ:ММ", now.strftime("%H:%M")),
+            (4, "end_time", "Окончание · ЧЧ:ММ", later.strftime("%H:%M")),
         ):
-            column = 0 if key.endswith("date") else 1
+            column = 0 if key == "date" else 1
             ttk.Label(panel, text=title, style="PanelMuted.TLabel").grid(row=row, column=column, sticky="w", padx=(0, 12), pady=(0, 6))
             entry = (DateInput(panel, value, on_change=self._reset)
-                     if key.endswith("date") else TimeInput(panel, value, on_change=self._reset))
+                     if key == "date" else TimeInput(panel, value, on_change=self._reset))
             entry.grid(row=row + 1, column=column, sticky="ew", padx=(0, 12), pady=(0, 8))
             self.fields[key] = entry
         ttk.Label(panel, text="Быстрая длительность", style="PanelMuted.TLabel").grid(row=6, column=0, columnspan=2, sticky="w")
         DurationPicker(panel, self.fields, on_change=self._reset).grid(row=7, column=0, sticky="w", pady=(4, 0))
+        self.next_day_note = ttk.Label(panel, text="", style="PanelMuted.TLabel")
+        self.next_day_note.grid(row=6, column=1, sticky="w")
+        next_day_hint(self.fields, self.next_day_note)
         panel.columnconfigure(0, weight=1)
         panel.columnconfigure(1, weight=1)
         self.table.bind("<<ComboboxSelected>>", self._reset)
@@ -80,6 +82,7 @@ class AvailabilityScreen(Screen):
         """Сбросить устаревший результат после изменения полей."""
         LOGGER.info("AvailabilityScreen._reset")
         self.generation += 1
+        next_day_hint(self.fields, self.next_day_note)
         self.checked = None
         self.create_button.state(["disabled"])
         self.result.configure(text="Нажмите «Проверить» для выбранного интервала.", foreground=theme.MUTED)
@@ -92,10 +95,7 @@ class AvailabilityScreen(Screen):
             messagebox.showerror("Проверьте выбор", "Выберите столик.", parent=self)
             return
         try:
-            start_at, end_at = utc_interval(
-                parse_local(self.fields["start_date"].get(), self.fields["start_time"].get()),
-                parse_local(self.fields["end_date"].get(), self.fields["end_time"].get()),
-            )
+            start_at, end_at = utc_interval(*booking_interval(*(self.fields[key].get() for key in ("date", "start_time", "end_time"))))
         except ValueError as error:
             self._reset()
             messagebox.showerror("Проверьте время", str(error), parent=self)

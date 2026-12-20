@@ -2,7 +2,7 @@
 
 import calendar
 import tkinter as tk
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from tkinter import ttk
 from tkinter import messagebox
 
@@ -33,6 +33,30 @@ def duration_end(day: str, clock: str, minutes: int) -> tuple[str, str]:
         raise ValueError("Недопустимая длительность")
     end = parse_local(day, clock) + timedelta(minutes=minutes)
     return format_date(end.date()), end.strftime("%H:%M")
+
+
+def booking_interval(day: str, start_clock: str, end_clock: str):
+    """Разобрать интервал брони: более раннее окончание означает следующие сутки."""
+    start = parse_local(day, start_clock)
+    if end_clock.strip() == start_clock.strip():
+        raise ValueError("Время окончания должно отличаться от времени начала")
+    try:
+        end_day = start.date() + timedelta(days=end_clock.strip() < start_clock.strip())
+    except OverflowError as exc:
+        raise ValueError("Дата окончания вне допустимого диапазона") from exc
+    end = parse_local(format_date(end_day), end_clock)
+    if end.astimezone(timezone.utc) - start.astimezone(timezone.utc) >= timedelta(days=1):
+        raise ValueError("Длительность брони должна быть меньше 24 часов")
+    return start, end
+
+
+def next_day_hint(fields, label):
+    """Обновить подсказку без проверки неполного пользовательского ввода."""
+    try:
+        start, end = booking_interval(*(fields[key].get() for key in ("date", "start_time", "end_time")))
+        label.configure(text="Окончание на следующий день" if end.date() != start.date() else "")
+    except (ValueError, OverflowError):
+        label.configure(text="")
 
 
 class DateInput(ttk.Frame):
@@ -198,24 +222,26 @@ class TimeInput(ttk.Combobox):
 class DurationPicker(ttk.Frame):
     """Кнопки длительности; выбор явно обновляет редактируемое окончание."""
 
-    def __init__(self, parent, fields, *, on_change=None):
+    def __init__(self, parent, fields, *, on_change=None, columns=4, button_width=7):
         super().__init__(parent, style="Panel.TFrame")
         self.fields = fields
         self.on_change = on_change
         for minutes in DURATIONS:
             label = f"{minutes // 60} ч" if minutes % 60 == 0 else f"{minutes} мин"
             index = DURATIONS.index(minutes)
-            ttk.Button(self, text=label, width=7, style="Duration.TButton",
+            ttk.Button(self, text=label, width=button_width, style="Duration.TButton",
                        command=lambda value=minutes: self.select(value)).grid(
-                           row=index // 4, column=index % 4, padx=(0, 3), pady=(0, 3))
+                           row=index // columns, column=index % columns, padx=(0, 3), pady=(0, 3))
 
     def select(self, minutes):
         try:
-            day, clock = duration_end(self.fields["start_date"].get(), self.fields["start_time"].get(), minutes)
+            day_key = "date" if "date" in self.fields else "start_date"
+            day, clock = duration_end(self.fields[day_key].get(), self.fields["start_time"].get(), minutes)
         except (ValueError, OverflowError) as error:
             messagebox.showerror("Проверьте время", str(error), parent=self)
             return
-        for key, value in (("end_date", day), ("end_time", clock)):
+        updates = (("end_time", clock),) if "date" in self.fields else (("end_date", day), ("end_time", clock))
+        for key, value in updates:
             field = self.fields[key]
             field.delete(0, "end")
             field.insert(0, value)

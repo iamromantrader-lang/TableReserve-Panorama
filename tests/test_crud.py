@@ -54,6 +54,19 @@ def test_booking_crud(records):
     assert not backend.delete_booking(created.id)
 
 
+def test_booking_write_rejects_zero_and_full_day(records):
+    backend, _, user, table, booking = records
+    u, t = user(), table()
+    for end in (BASE, BASE + timedelta(days=1)):
+        with pytest.raises(ValueError):
+            backend.create_booking(u.id, t.id, BASE, end)
+    created = booking(u.id, t.id)
+    for end in (BASE, BASE + timedelta(days=1)):
+        with pytest.raises(ValueError):
+            backend.update_booking(created.id, u.id, t.id, BASE, end)
+        assert backend.get_booking(created.id) == created
+
+
 def test_get_all_bookings_matches_list(records):
     """Публичный метод задания возвращает тот же список бронирований."""
     backend, _, user, table, booking = records

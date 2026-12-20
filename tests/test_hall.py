@@ -1,6 +1,7 @@
 """Проверки четырнадцати физических зон без изменения рабочей БД."""
 
 from datetime import datetime, timedelta, timezone
+from math import ceil
 from uuid import uuid4
 
 from backend import Backend
@@ -82,21 +83,29 @@ def test_hall_canvas_zoom_and_navigation(gui, monkeypatch):
     spin(root, lambda: not app.pending)
     screen = app.current_screen
     assert len(screen.canvas.find_withtag("table_14")) == 2
+    image = next(item for item in screen.canvas.find_all() if screen.canvas.type(item) == "image")
+    offset_x, offset_y = screen.canvas.coords(image)
+    factor = max(1, ceil(screen.source.width() / screen.canvas.winfo_width()),
+                 ceil(screen.source.height() / screen.canvas.winfo_height()))
+    assert screen.photo.width() == screen.source.subsample(factor).width()
     for number, x, y in SLOTS:
         oval = screen.canvas.find_withtag(f"table_{number}")[0]
         left, top, right, bottom = screen.canvas.coords(oval)
-        assert abs((left + right) / 2 - x / screen.zoom) < 1
-        assert abs((top + bottom) / 2 - y / screen.zoom) < 1
-    before = screen.zoom
+        assert abs((left + right) / 2 - (offset_x + x / factor)) < 1
+        assert abs((top + bottom) / 2 - (offset_y + y / factor)) < 1
+    before = screen.photo.width()
     screen._zoom(-1)
-    assert screen.zoom == max(1, before - 1)
-    assert screen.photo.width() == screen.source.subsample(screen.zoom).width()
+    assert screen.photo.width() > before
+    factor = max(1, factor - 1)
+    assert screen.photo.width() == screen.source.subsample(factor).width()
+    image = next(item for item in screen.canvas.find_all() if screen.canvas.type(item) == "image")
+    offset_x, offset_y = screen.canvas.coords(image)
     screen.canvas.xview_moveto(1)
     screen.canvas.yview_moveto(1)
     root.update()
     _, x, y = SLOTS[-1]
-    screen.canvas.event_generate("<Button-1>", x=int(x / screen.zoom - screen.canvas.canvasx(0)),
-                                 y=int(y / screen.zoom - screen.canvas.canvasy(0)))
+    screen.canvas.event_generate("<Button-1>", x=round(offset_x + x / factor - screen.canvas.canvasx(0)),
+                                 y=round(offset_y + y / factor - screen.canvas.canvasy(0)))
     assert screen.selected == 14
     assert screen.create_button.instate(["disabled"]) == (screen.states[14][1] != "free")
     if screen.states[14][1] == "free":

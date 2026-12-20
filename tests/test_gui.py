@@ -294,9 +294,8 @@ def test_booking_availability_prefill_errors_and_logs(gui, own_data, caplog):
     set_field(dialog, "user", user_label)
     set_field(dialog, "table", table_label)
     local = START.astimezone(LOCAL_ZONE)
-    set_field(dialog, "start_date", local.strftime("%d.%m.%Y"))
+    set_field(dialog, "date", local.strftime("%d.%m.%Y"))
     set_field(dialog, "start_time", local.strftime("%H:%M"))
-    set_field(dialog, "end_date", local.strftime("%d.%m.%Y"))
     set_field(dialog, "end_time", (local + timedelta(hours=1)).strftime("%H:%M"))
     with caplog.at_level(logging.DEBUG):
         dialog._save()
@@ -329,7 +328,7 @@ def test_booking_availability_prefill_errors_and_logs(gui, own_data, caplog):
 
     def interval(start, end):
         """Заполнить время Москвы на экране доступности."""
-        for key, value in (("start_date", start.strftime("%d.%m.%Y")), ("start_time", start.strftime("%H:%M")), ("end_date", end.strftime("%d.%m.%Y")), ("end_time", end.strftime("%H:%M"))):
+        for key, value in (("date", start.strftime("%d.%m.%Y")), ("start_time", start.strftime("%H:%M")), ("end_time", end.strftime("%H:%M"))):
             field = available.fields[key]
             field.delete(0, "end")
             field.insert(0, value)
@@ -396,6 +395,55 @@ def test_booking_edit_preserves_unedited_seconds(gui, own_data):
     assert updated.end_at == end
 
 
+def test_booking_edit_start_preserves_unedited_end_precision(gui, own_data):
+    root, app, _messages = gui
+    user = app.backend.create_user("GUI End Precision", own_data.email)
+    own_data.record_user(user)
+    table = app.backend.create_table(own_data.number, 4)
+    own_data.record_table(table)
+    start = START + timedelta(seconds=17, microseconds=123456)
+    end = start + timedelta(hours=1)
+    booking = app.backend.create_booking(user.id, table.id, start, end)
+    own_data.record_booking(booking)
+    app.show("bookings")
+    screen = app.current_screen
+    spin(root, lambda: not app.pending and any(item.id == booking.id for item in screen.bookings))
+    select_row(screen, booking.id)
+    screen._edit()
+    dialog = dialog_for(screen)
+    set_field(dialog, "start_time", (start.astimezone(LOCAL_ZONE) + timedelta(minutes=15)).strftime("%H:%M"))
+    dialog._save()
+    spin(root, lambda: dialog_for(screen) is None and not app.pending)
+    updated = app.backend.get_booking(booking.id)
+    assert updated.start_at != start
+    assert updated.end_at == end
+
+
+def test_booking_edit_next_day_start_preserves_end_precision(gui, own_data):
+    root, app, _messages = gui
+    user = app.backend.create_user("GUI Next Day Precision", own_data.email)
+    own_data.record_user(user)
+    table = app.backend.create_table(own_data.number, 4)
+    own_data.record_table(table)
+    start = datetime(2026, 3, 1, 23, 30, tzinfo=LOCAL_ZONE).astimezone(UTC)
+    end = datetime(2026, 3, 2, 0, 30, 17, 123456, tzinfo=LOCAL_ZONE).astimezone(UTC)
+    booking = app.backend.create_booking(user.id, table.id, start, end)
+    own_data.record_booking(booking)
+    app.show("bookings")
+    screen = app.current_screen
+    spin(root, lambda: not app.pending and any(item.id == booking.id for item in screen.bookings))
+    select_row(screen, booking.id)
+    screen._edit()
+    dialog = dialog_for(screen)
+    set_field(dialog, "date", "02.03.2026")
+    set_field(dialog, "start_time", "00:15")
+    dialog._save()
+    spin(root, lambda: dialog_for(screen) is None and not app.pending)
+    updated = app.backend.get_booking(booking.id)
+    assert updated.start_at == datetime(2026, 3, 2, 0, 15, tzinfo=LOCAL_ZONE).astimezone(UTC)
+    assert updated.end_at == end
+
+
 def test_booking_status_color_survives_row_stripes(gui, own_data):
     root, app, _messages = gui
     guest = app.backend.create_user("GUI Status", own_data.email)
@@ -416,10 +464,10 @@ def test_booking_status_color_survives_row_stripes(gui, own_data):
         linear = [value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4 for value in channels]
         return sum(weight * value for weight, value in zip((0.2126, 0.7152, 0.0722), linear))
 
-    for status, color in theme.STATUS_COLORS.items():
-        assert str(screen.view.tag_configure(status, "foreground")) == color
+    for status in theme.STATUS_COLORS:
+        assert not screen.view.tag_configure(status, "foreground")
         for background in (theme.PANEL, theme.ROW_ALT):
-            a, b = sorted((luminance(color), luminance(background)))
+            a, b = sorted((luminance(theme.TEXT), luminance(background)))
             assert (b + 0.05) / (a + 0.05) >= 4.5
     assert all(not screen.view.tag_configure(tag, "foreground") for tag in tags if tag.startswith("stripe_"))
 

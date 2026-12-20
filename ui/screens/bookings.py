@@ -7,7 +7,7 @@ from tkinter import messagebox, ttk
 from models.booking import Booking, STATUS_LABELS, STATUS_TRANSITIONS, utc_interval
 from ui import components, theme
 from ui.dialogs import FormDialog
-from ui.datetime_inputs import DateInput
+from ui.datetime_inputs import DateInput, booking_interval
 from ui.formatting import DATE_HINT, LOCAL_ZONE, display_date, display_stamp, format_date, local_date, local_time, parse_date, parse_local, places
 from ui.screens.base import Screen
 
@@ -63,8 +63,6 @@ class BookingsScreen(Screen):
         self.delete_button.state(["disabled"])
         self.view = components.table_view(self, ("user", "table", "start", "end", "booking_status"),
                                           ("Пользователь", "Столик", "Начало", "Окончание", "Статус"))
-        for key, color in theme.STATUS_COLORS.items():
-            self.view.tag_configure(key, foreground=color)
         self.view.bind("<Double-1>", lambda _event: self._edit())
         self.view.bind("<Return>", lambda _event: self._edit())
         self.view.bind("<<TreeviewSelect>>", self._selection_changed, add="+")
@@ -240,10 +238,13 @@ class BookingsScreen(Screen):
                 messagebox.showerror("Проверьте поля", "Выберите пользователя и столик.", parent=dialog)
                 return
             try:
-                edited_fields = tuple(values[key].strip() for key in
-                                      ("start_date", "start_time", "end_date", "end_time"))
-                parsed_start = start if booking is not None and edited_fields[:2] == original_fields[:2] else parse_local(*edited_fields[:2])
-                parsed_end = end if booking is not None and edited_fields[2:] == original_fields[2:] else parse_local(*edited_fields[2:])
+                edited_fields = tuple(values[key].strip() for key in ("date", "start_time", "end_time"))
+                parsed_start, parsed_end = booking_interval(*edited_fields)
+                if booking is not None and edited_fields[:2] == original_fields[:2]:
+                    parsed_start = start
+                if (booking is not None and edited_fields[2] == original_fields[3]
+                        and local_date(parsed_end) == original_fields[2]):
+                    parsed_end = end
                 start_at, end_at = utc_interval(parsed_start, parsed_end)
             except (ValueError, OverflowError) as error:
                 messagebox.showerror("Проверьте время", str(error), parent=dialog)
@@ -262,10 +263,9 @@ class BookingsScreen(Screen):
         fields = [
             ("user", "Пользователь", user_label, tuple(self.user_labels)),
             ("table", "Столик", table_label, tuple(self.table_labels)),
-            ("start_date", f"Дата начала · {DATE_HINT}", local_date(start), None),
-            ("start_time", "Время начала · ЧЧ:ММ", local_time(start), None),
-            ("end_date", f"Дата окончания · {DATE_HINT}", local_date(end), None),
-            ("end_time", "Время конца · ЧЧ:ММ", local_time(end), None),
+            ("date", f"Дата · {DATE_HINT}", local_date(start), None),
+            ("start_time", "Начало · ЧЧ:ММ", local_time(start), None),
+            ("end_time", "Окончание · ЧЧ:ММ", local_time(end), None),
         ]
         if booking is None:
             fields.append(("status", "Статус", STATUS_LABELS["CONFIRMED"], (STATUS_LABELS["CONFIRMED"], STATUS_LABELS["PENDING"])))

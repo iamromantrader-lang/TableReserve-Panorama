@@ -7,7 +7,30 @@ from datetime import date
 
 import pytest
 
-from ui.datetime_inputs import DateInput, DurationPicker, TimeInput, WEEKDAYS, duration_end, month_grid, shifted_month
+from ui.datetime_inputs import DateInput, DurationPicker, TimeInput, WEEKDAYS, booking_interval, duration_end, month_grid, shifted_month
+
+
+def test_booking_interval_rolls_over_and_rejects_equal_clocks():
+    start, end = booking_interval("29.02.2024", "23:45", "00:15")
+    assert end.date().isoformat() == "2024-03-01"
+    assert (end - start).total_seconds() == 1800
+    with pytest.raises(ValueError, match="отличаться"):
+        booking_interval("29.02.2024", "12:00", "12:00")
+
+
+def test_booking_interval_parses_end_on_actual_day_across_dst_gap():
+    with pytest.raises(ValueError, match="неоднозначно|не существует"):
+        booking_interval("27.03.2010", "23:30", "02:30")
+    start, end = booking_interval("27.03.2010", "23:30", "03:30")
+    assert end.date() == date(2010, 3, 28)
+    assert end.strftime("%H:%M") == "03:30"
+
+
+def test_booking_interval_rejects_overflow_and_real_full_day():
+    with pytest.raises(ValueError, match="диапазона"):
+        booking_interval("31.12.9999", "23:30", "00:30")
+    with pytest.raises(ValueError, match="24 часов"):
+        booking_interval("30.10.2010", "03:30", "03:15")
 from ui.dialogs import FormDialog
 from ui.formatting import parse_date, parse_local
 from ui.theme import apply_theme

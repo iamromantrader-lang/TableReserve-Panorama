@@ -8,8 +8,8 @@ from tkinter import messagebox, ttk
 
 from models.booking import BLOCKING_STATUSES, STATUS_LABELS, utc_interval
 from ui import components, theme
-from ui.datetime_inputs import DateInput, DurationPicker, TimeInput
-from ui.formatting import DATE_HINT, LOCAL_ZONE, display_stamp, friendly_error, local_date, parse_local, places
+from ui.datetime_inputs import DateInput, DurationPicker, TimeInput, booking_interval, next_day_hint
+from ui.formatting import LOCAL_ZONE, display_stamp, friendly_error, local_date, parse_local, places
 from ui.screens.base import Screen
 
 
@@ -59,76 +59,84 @@ class HallScreen(Screen):
         self.states = {}
         self.interval = None
         self.generation = 0
-        self.zoom = 2
+        self.zoom = 0
         self.source = tk.PhotoImage(file=str(PLAN))
         self.photo = None
         components.header(self, "Схема зала", "Статусы столиков на выбранный интервал").pack(fill="x")
-        controls = ttk.Frame(self)
-        controls.pack(fill="x", pady=(14, 10))
-        rows = [ttk.Frame(controls), ttk.Frame(controls), ttk.Frame(controls)]
+        self.status = components.status_label(self)
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, pady=(8, 0))
+        body.columnconfigure(0, weight=2)
+        body.columnconfigure(1, weight=3)
+        body.rowconfigure(0, weight=1)
+        left = ttk.Frame(body)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+        controls = ttk.Frame(left)
+        controls.pack(fill="x")
+        rows = [ttk.Frame(controls) for _ in range(6)]
         for row in rows:
-            row.pack(fill="x", pady=(0, 4))
+            row.pack(fill="x", pady=(0, 2))
         now = datetime.now(LOCAL_ZONE).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
         end = now + timedelta(hours=2)
         self.fields = {}
         for index, (key, title, value, cls) in enumerate((
-            ("start_date", f"Дата · {DATE_HINT}", local_date(now), DateInput),
+            ("date", "Дата", local_date(now), DateInput),
             ("start_time", "Начало", now.strftime("%H:%M"), TimeInput),
-            ("end_date", "Дата конца", local_date(end), DateInput),
-            ("end_time", "Конец", end.strftime("%H:%M"), TimeInput),
+            ("end_time", "Окончание", end.strftime("%H:%M"), TimeInput),
         )):
-            cell = ttk.Frame(rows[index // 2])
+            cell = ttk.Frame(rows[index])
             cell.pack(side="left", padx=(0, 9))
-            ttk.Label(cell, text=title).pack(anchor="w")
-            field = cls(cell, value, on_change=self._invalidate, width=13)
-            field.pack()
+            ttk.Label(cell, text=title, width=10).pack(side="left")
+            field = cls(cell, value, on_change=self._invalidate, width=12)
+            field.pack(side="left")
             self.fields[key] = field
-        ttk.Button(rows[2], text="Показать", style="Accent.TButton", command=self.refresh).pack(side="left", padx=8)
-        ttk.Button(rows[2], text="−", command=lambda: self._zoom(1)).pack(side="right")
-        ttk.Button(rows[2], text="+", command=lambda: self._zoom(-1)).pack(side="right", padx=4)
-        DurationPicker(self, self.fields, on_change=self._invalidate).pack(anchor="w")
-        self.counters = ttk.Label(self, style="Section.TLabel")
-        self.counters.pack(anchor="w", pady=(8, 6))
-        body = ttk.Frame(self)
-        body.pack(fill="both", expand=True)
+        ttk.Button(rows[4], text="Показать", style="Accent.TButton", command=self.refresh).pack(side="left")
+        DurationPicker(left, self.fields, on_change=self._invalidate, columns=3, button_width=8).pack(anchor="w")
+        self.next_day_note = ttk.Label(rows[3], text="", style="PanelMuted.TLabel")
+        self.next_day_note.pack(side="left")
+        self.counters = ttk.Label(left, style="Section.TLabel", wraplength=240)
+        self.counters.pack(anchor="w", pady=(4, 3))
         plan = ttk.Frame(body)
-        plan.pack(side="left", fill="both", expand=True)
+        plan.grid(row=0, column=1, sticky="nsew")
         plan.columnconfigure(0, weight=1)
-        plan.rowconfigure(0, weight=1)
+        plan.rowconfigure(1, weight=1)
+        zoom_controls = ttk.Frame(plan)
+        zoom_controls.grid(row=0, column=0, sticky="e", pady=(0, 4))
+        ttk.Button(zoom_controls, text="−", command=lambda: self._zoom(1)).pack(side="left")
+        ttk.Button(zoom_controls, text="+", command=lambda: self._zoom(-1)).pack(side="left", padx=(4, 0))
         self.canvas = tk.Canvas(plan, bg=theme.BG, highlightthickness=0, height=80)
-        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.canvas.grid(row=1, column=0, sticky="nsew")
         bar = ttk.Scrollbar(plan, orient="vertical", command=self.canvas.yview)
-        bar.grid(row=0, column=1, sticky="ns")
+        bar.grid(row=1, column=1, sticky="ns")
         horizontal = ttk.Scrollbar(plan, orient="horizontal", command=self.canvas.xview)
-        horizontal.grid(row=1, column=0, sticky="ew")
+        horizontal.grid(row=2, column=0, sticky="ew")
         self.canvas.configure(yscrollcommand=bar.set, xscrollcommand=horizontal.set)
         self.canvas.bind("<Configure>", self._fit)
         self.canvas.bind("<MouseWheel>", lambda event: self.canvas.yview_scroll(-int(event.delta / 120), "units"))
-        details = ttk.Frame(body, style="Card.TFrame", padding=16, width=250)
-        details.pack(side="right", fill="y", padx=(12, 0))
-        details.pack_propagate(False)
+        details = ttk.Frame(left, style="Card.TFrame", padding=8)
+        details.pack(fill="both", expand=True)
         self.title = ttk.Label(details, text="Выберите столик", style="Panel.TLabel", font=(theme.FONT, 16, "bold"))
-        self.title.pack(anchor="w", pady=(0, 12))
+        self.title.pack(anchor="w", pady=(0, 4))
         detail_frame = ttk.Frame(details, style="Panel.TFrame")
         detail_frame.pack(fill="both", expand=True)
         self.detail = tk.Text(detail_frame, wrap="word", bg=theme.PANEL, fg=theme.MUTED,
-                              relief="flat", highlightthickness=0, width=20, height=4,
+                              relief="flat", highlightthickness=0, width=20, height=1,
                               font=(theme.FONT, 10), state="disabled")
         self.detail.pack(side="left", fill="both", expand=True)
         detail_scroll = ttk.Scrollbar(detail_frame, command=self.detail.yview)
         detail_scroll.pack(side="right", fill="y")
         self.detail.configure(yscrollcommand=detail_scroll.set)
-        self.create_button = ttk.Button(rows[2], text="Создать бронь", style="Accent.TButton", command=self._create)
-        self.view_button = ttk.Button(rows[2], text="Брони стола", command=self._view)
+        self.create_button = ttk.Button(rows[5], text="Создать бронь", style="Accent.TButton", command=self._create)
+        self.view_button = ttk.Button(rows[4], text="Брони стола", command=self._view)
         self.create_button.pack(side="left", padx=4)
         self.view_button.pack(side="left", padx=4)
-        self.status = components.status_label(self)
         self._draw()
         self._invalidate()
         self.refresh()
 
     def _invalidate(self):
         LOGGER.info("HallScreen._invalidate")
+        next_day_hint(self.fields, self.next_day_note)
         self.generation += 1
         self.interval = None
         self.states = {}
@@ -139,8 +147,7 @@ class HallScreen(Screen):
     def refresh(self):
         LOGGER.info("HallScreen.refresh")
         try:
-            start, end = utc_interval(parse_local(self.fields["start_date"].get(), self.fields["start_time"].get()),
-                                      parse_local(self.fields["end_date"].get(), self.fields["end_time"].get()))
+            start, end = utc_interval(*booking_interval(*(self.fields[key].get() for key in ("date", "start_time", "end_time"))))
         except (ValueError, OverflowError) as error:
             self._invalidate()
             messagebox.showerror("Проверьте время", str(error), parent=self)
@@ -171,26 +178,31 @@ class HallScreen(Screen):
 
     def _zoom(self, step):
         LOGGER.info("HallScreen._zoom")
-        self.zoom = max(1, min(3, self.zoom + step))
+        self.zoom = max(-3, min(3, self.zoom + (-1 if step < 0 else 1)))
         self._draw()
 
     def _fit(self, event):
         LOGGER.info("HallScreen._fit")
-        scale = next((value for value in (1, 2, 3) if self.source.width() / value <= event.width), 3)
-        if scale != self.zoom:
-            self.zoom = scale
-            self._draw()
+        self._draw()
 
     def _draw(self):
         LOGGER.info("HallScreen._draw")
         self.canvas.delete("all")
-        self.photo = self.source.subsample(self.zoom)
-        self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
-        self.canvas.configure(scrollregion=(0, 0, self.photo.width(), self.photo.height()))
+        width = max(1, self.canvas.winfo_width())
+        height = max(1, self.canvas.winfo_height())
+        from math import ceil
+        fit = max(1, ceil(self.source.width() / width), ceil(self.source.height() / height))
+        factor = max(1, fit + self.zoom)
+        self.photo = self.source.subsample(factor)
+        image_width, image_height = self.photo.width(), self.photo.height()
+        offset_x = max(0, (width - image_width) // 2)
+        offset_y = max(0, (height - image_height) // 2)
+        self.canvas.create_image(offset_x, offset_y, image=self.photo, anchor="nw")
+        self.canvas.configure(scrollregion=(0, 0, max(width, offset_x + image_width), max(height, offset_y + image_height)))
         for number, x, y in SLOTS:
             table, state, _ = self.states.get(number, (None, "unmapped", []))
-            cx, cy = x / self.zoom, y / self.zoom
-            radius = max(13, 24 / self.zoom)
+            cx, cy = offset_x + x / factor, offset_y + y / factor
+            radius = max(9, 24 / factor)
             tag = f"table_{number}"
             self.canvas.create_oval(cx-radius, cy-radius, cx+radius, cy+radius,
                                     fill=theme.PANEL, outline=theme.GOLD if self.selected == number else COLORS[state],

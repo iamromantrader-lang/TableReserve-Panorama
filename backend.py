@@ -1,7 +1,7 @@
 """Операции CRUD и проверка доступности столов без графического интерфейса."""
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from models.booking import Booking, BLOCKING_STATUSES, STATUS_TRANSITIONS, utc_interval
 from models.table import Table
@@ -139,6 +139,8 @@ class Backend:
         """Под блокировкой стола создать бронирование без пересечения."""
         LOGGER.info("Backend.create_booking")
         start, end = utc_interval(start_at, end_at)
+        if end - start >= timedelta(days=1):
+            raise ValueError("Длительность брони должна быть меньше 24 часов")
         if status not in ("PENDING", "CONFIRMED"):
             raise ValueError("Новая бронь может ожидать подтверждения или быть подтверждена")
         with self.db.transaction() as cursor:
@@ -174,6 +176,8 @@ class Backend:
         """Изменить бронь, исключив саму бронь при проверке пересечений."""
         LOGGER.info("Backend.update_booking")
         start, end = utc_interval(start_at, end_at)
+        if end - start >= timedelta(days=1):
+            raise ValueError("Длительность брони должна быть меньше 24 часов")
         with self.db.transaction() as cursor:
             self.db.execute(cursor, "SELECT status FROM bookings WHERE id = %s FOR UPDATE", (booking_id,))
             row = cursor.fetchone()

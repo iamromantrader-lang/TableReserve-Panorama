@@ -9,7 +9,7 @@ from tkinter import ttk
 from typing import Callable
 
 from ui import theme
-from ui.datetime_inputs import DateInput, DurationPicker, TimeInput
+from ui.datetime_inputs import DateInput, DurationPicker, TimeInput, next_day_hint
 
 
 LOGGER = logging.getLogger(__name__)
@@ -60,7 +60,7 @@ class FormDialog(tk.Toplevel):
         for key, label, value, choices in fields:
             ttk.Label(form, text=label, style="Panel.TLabel").pack(anchor="w", pady=(8, 4))
             if choices is None:
-                if key.endswith("_date"):
+                if key == "date" or key.endswith("_date"):
                     widget = DateInput(form, value, width=38)
                 elif key.endswith("_time"):
                     widget = TimeInput(form, value, width=36)
@@ -75,7 +75,18 @@ class FormDialog(tk.Toplevel):
                     widget.current(0)
             widget.pack(fill="x", pady=(0, 3))
             self.inputs[key] = widget
-        if {"start_date", "start_time", "end_date", "end_time"} <= self.inputs.keys():
+        if {"date", "start_time", "end_time"} <= self.inputs.keys():
+            hint = ttk.Label(form, text="", style="PanelMuted.TLabel")
+            hint.pack(anchor="w")
+            changed = lambda _event=None: next_day_hint(self.inputs, hint)
+            self.inputs["date"].on_change = changed
+            for key in ("start_time", "end_time"):
+                self.inputs[key].bind("<KeyRelease>", changed)
+                self.inputs[key].bind("<<ComboboxSelected>>", changed)
+            changed()
+            ttk.Label(form, text="Быстрая длительность", style="Panel.TLabel").pack(anchor="w", pady=(8, 4))
+            DurationPicker(form, self.inputs, on_change=changed).pack(anchor="w")
+        elif {"start_date", "start_time", "end_date", "end_time"} <= self.inputs.keys():
             ttk.Label(form, text="Быстрая длительность", style="Panel.TLabel").pack(anchor="w", pady=(8, 4))
             DurationPicker(form, self.inputs).pack(anchor="w")
         actions = ttk.Frame(body, style="Panel.TFrame")
